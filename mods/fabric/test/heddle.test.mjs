@@ -36,6 +36,23 @@ test("Kandidaten: HEDDLE_BIN zuerst, dann Installer, Brew, /usr/local, /usr/bin,
   );
 });
 
+test("Windows: Installer-Pfad unter %LOCALAPPDATA%, dann PATH", () => {
+  assert.deepEqual(heddleCandidates({ home: "C:/Users/x", platform: "windows" }), [
+    "C:/Users/x/AppData/Local/Programs/heddle/heddle.exe",
+    "heddle",
+  ]);
+});
+
+test("Windows: resolveHeddle nimmt heddle.exe, wenn es antwortet", async () => {
+  const found = await resolveHeddle({
+    home: "C:/Users/x",
+    platform: "windows",
+    probe: async (binary) => (binary.endsWith("heddle.exe") ? config("C:/Users/x/AppData/Local/heddle") : { code: 1 }),
+  });
+  assert.equal(found.binary, "C:/Users/x/AppData/Local/Programs/heddle/heddle.exe");
+  assert.equal(found.home, "C:/Users/x/AppData/Local/heddle");
+});
+
 test("config show --json liefert den wirksamen Datenordner", () => {
   const output = JSON.stringify({
     path: "/Users/x/.config/heddle/config.toml",
@@ -113,4 +130,18 @@ test("HEDDLE_BIN kommt aus der echten Umgebung über exec", async () => {
 test("heddleBinFromEnv bleibt leer, wenn die Shell scheitert oder fehlt", async () => {
   assert.equal(await heddleBinFromEnv(async () => ({ code: 1, stdout: "/x", stderr: "" })), "");
   assert.equal(await heddleBinFromEnv(async () => { throw new Error("no sh"); }), "");
+});
+
+test("heddleBinFromEnv liest HEDDLE_BIN unter Windows über cmd.exe", async () => {
+  const calls = [];
+  const value = await heddleBinFromEnv(async (command, args) => {
+    calls.push({ command, args });
+    return { code: 0, stdout: "C:\\bin\\heddle.exe\r\n", stderr: "" };
+  }, "windows");
+  assert.equal(value, "C:\\bin\\heddle.exe");
+  assert.equal(calls[0].command, "cmd.exe");
+  assert.match(calls[0].args.join(" "), /HEDDLE_BIN/);
+
+  // cmd gibt eine ungesetzte Variable wörtlich aus.
+  assert.equal(await heddleBinFromEnv(async () => ({ code: 0, stdout: "%HEDDLE_BIN%\r\n" }), "windows"), "");
 });

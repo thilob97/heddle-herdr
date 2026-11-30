@@ -20,18 +20,25 @@ export function defaultHeddleHome(home) {
   return `${trimSlash(home)}/.local/share/heddle`;
 }
 
-/** Suchreihenfolge: eigener Pfad, Installer, Homebrew, /usr/local, /usr/bin, PATH. */
-export function heddleCandidates({ home, override = "" } = {}) {
+/** Suchreihenfolge: eigener Pfad, Installer, Homebrew, /usr/local, /usr/bin, PATH.
+ *  Unter Windows legt der Installer `heddle.exe` unter
+ *  `%LOCALAPPDATA%\\Programs\\heddle` ab; `%LOCALAPPDATA%` ist
+ *  `<Home>/AppData/Local`, weil die Mod-Sandbox keine Umgebungsvariablen sieht. */
+export function heddleCandidates({ home, override = "", platform = "" } = {}) {
   const custom = String(override ?? "").trim();
+  const local = `${trimSlash(home)}/AppData/Local`;
+  const list = platform === "windows"
+    ? [custom, `${local}/Programs/heddle/heddle.exe`, "heddle"]
+    : [
+      custom,
+      `${trimSlash(home)}/.local/bin/heddle`,
+      "/opt/homebrew/bin/heddle",
+      "/usr/local/bin/heddle",
+      "/usr/bin/heddle",
+      "heddle",
+    ];
   const seen = new Set();
-  return [
-    custom,
-    `${trimSlash(home)}/.local/bin/heddle`,
-    "/opt/homebrew/bin/heddle",
-    "/usr/local/bin/heddle",
-    "/usr/bin/heddle",
-    "heddle",
-  ].filter((candidate) => {
+  return list.filter((candidate) => {
     if (!candidate || seen.has(candidate)) return false;
     seen.add(candidate);
     return true;
@@ -58,9 +65,9 @@ export function parseHeddleHome(stdout) {
  * Findet sich keiner, bleiben die Installer-Pfade stehen, damit die Oberfläche
  * den echten Fehler zeigt statt still nichts zu tun.
  */
-export async function resolveHeddle({ home, override = "", probe }) {
+export async function resolveHeddle({ home, override = "", platform = "", probe }) {
   const custom = String(override ?? "").trim();
-  for (const binary of heddleCandidates({ home, override: custom })) {
+  for (const binary of heddleCandidates({ home, override: custom, platform })) {
     let result = null;
     try {
       result = await probe(binary);
@@ -80,11 +87,17 @@ export async function resolveHeddle({ home, override = "", probe }) {
 /**
  * `HEDDLE_BIN` aus der echten Umgebung. Die Mod-Sandbox hat kein `process.env`;
  * `exec` startet dagegen mit der Umgebung des Menschen. Leer heißt „nicht gesetzt“.
+ * Windows kennt `/bin/sh` nicht, dort liest `cmd.exe` die Variable.
  */
-export async function heddleBinFromEnv(exec) {
+export async function heddleBinFromEnv(exec, platform = "") {
   try {
-    const result = await exec("/bin/sh", ["-c", 'printf %s "${HEDDLE_BIN-}"'], { timeout: 5000 });
-    return Number(result?.code ?? 1) === 0 ? String(result?.stdout ?? "").trim() : "";
+    const result = platform === "windows"
+      ? await exec("cmd.exe", ["/d", "/c", "echo %HEDDLE_BIN%"], { timeout: 5000 })
+      : await exec("/bin/sh", ["-c", 'printf %s "${HEDDLE_BIN-}"'], { timeout: 5000 });
+    if (Number(result?.code ?? 1) !== 0) return "";
+    const value = String(result?.stdout ?? "").trim();
+    // cmd echo gibt die ungesetzte Variable wörtlich aus.
+    return value === "%HEDDLE_BIN%" ? "" : value;
   } catch {
     return "";
   }

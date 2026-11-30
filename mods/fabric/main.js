@@ -6,7 +6,7 @@ import { InputState, TextareaState, EditorState, ScrollHandle, VirtualListScroll
 import {
   appHome, checking, closeOverlay, exec, focused, home, knownAgents, layout, nextCommand, notify,
   openOverlay, pickFolder, playSound, props, run, setShared, shared, spaces, terminals,
-  watchFolder, writeTextFile,
+  watchFolder, window, writeTextFile,
 } from "herdr";
 import * as ui from "./ui.js";
 import * as model from "./model.js";
@@ -733,10 +733,12 @@ export default class Fabric extends View {
 
   /** Einmal beim Start: das CLI und seinen Datenordner finden (Installer, Brew, PATH). */
   async resolvePaths() {
-    const override = await heddleBinFromEnv(exec);
+    const platform = window()?.platform ?? "";
+    const override = await heddleBinFromEnv(exec, platform);
     const found = await resolveHeddle({
       home: home(),
       override,
+      platform,
       probe: (binary) => exec(binary, ["config", "show", "--json"], { timeout: 5000 }),
     });
     this.heddle = found.binary;

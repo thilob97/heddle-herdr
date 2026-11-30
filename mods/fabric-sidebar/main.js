@@ -6,7 +6,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import {
   agents, appHome, checking, exec, fonts, home, openOverlay, run, setAgentOrder,
-  setShared, settings, shared, spaces, terminals, theme,
+  setShared, settings, shared, spaces, terminals, theme, window,
 } from "herdr";
 import * as model from "./model.js";
 import { createReader, databaseIn } from "./db.js";
@@ -551,10 +551,12 @@ export default class FabricSidebar extends View {
   async resolvePaths() {
     if (this.pathsResolved) return;
     this.pathsResolved = true;
-    const override = await heddleBinFromEnv(exec);
+    const platform = window()?.platform ?? "";
+    const override = await heddleBinFromEnv(exec, platform);
     const found = await resolveHeddle({
       home: home(),
       override,
+      platform,
       probe: (binary) => exec(binary, ["config", "show", "--json"], { timeout: 5000 }),
     });
     this.heddle = found.binary;

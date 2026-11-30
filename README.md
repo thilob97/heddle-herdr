@@ -124,16 +124,17 @@ Beim Start sucht jeder Mod das CLI in dieser Reihenfolge und nimmt den ersten
 Treffer, der `heddle config show --json` beantwortet:
 
 1. `HEDDLE_BIN` (eigener Pfad, aus der echten Umgebung gelesen)
-2. `~/.local/bin/heddle` (Installer)
+2. `~/.local/bin/heddle` (Installer; Windows: `%LOCALAPPDATA%\Programs\heddle\heddle.exe`)
 3. `/opt/homebrew/bin/heddle` (Homebrew auf Apple Silicon)
 4. `/usr/local/bin/heddle` (Homebrew auf Intel, manuelle Installation)
 5. `/usr/bin/heddle`
 6. `heddle` aus `PATH`
 
 Den Datenordner fragt der Mod beim CLI ab (`heddle config show --json`). Damit
-gelten `HEDDLE_HOME` und `~/.config/heddle/config.toml` unverändert; ohne Angabe
-ist es `~/.local/share/heddle`. Die Datenbank liegt dann unter
-`<Datenordner>/heddle.db`.
+gelten `HEDDLE_HOME` und `~/.config/heddle/config.toml` beziehungsweise
+`%APPDATA%\heddle\config.toml` unverändert; ohne Angabe ist es
+`~/.local/share/heddle` (Windows: `%LOCALAPPDATA%\heddle`). Die Datenbank liegt
+dann unter `<Datenordner>/heddle.db`.
 
 Findet sich kein CLI, bleiben die Installer-Pfade als Vorgabe stehen, und die
 Oberfläche zeigt den Fehler des Aufrufs statt still leer zu bleiben.
