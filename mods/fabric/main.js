@@ -10,7 +10,8 @@ import {
 } from "herdr";
 import * as ui from "./ui.js";
 import * as model from "./model.js";
-import { createReader, dataDir, databasePath, logText } from "./db.js";
+import { createReader, databaseIn, logText } from "./db.js";
+import { defaultHeddleBinary, defaultHeddleHome, heddleBinFromEnv, resolveHeddle } from "./heddle.js";
 import { renderBoard } from "./views/board.js";
 import { renderTicket } from "./views/ticket.js";
 import { renderTicketsPage } from "./views/tickets-page.js";
@@ -84,8 +85,11 @@ export default class Fabric extends View {
     this.isApp = this.view === "app";
     this.timelineAll = false;
     this.overlayId = props()?.overlay ?? null;
-    this.dir = dataDir(home());
-    this.heddle = `${home()}/.local/bin/heddle`;
+    // Bis `resolvePaths` geantwortet hat, gelten die Installer-Pfade; die Suche
+    // überschreibt beides, sobald das CLI gefunden ist.
+    this.heddleHome = defaultHeddleHome(home());
+    this.heddle = defaultHeddleBinary(home());
+    this.dir = this.heddleHome;
 
     this.index = null;
     this.ready = false;
@@ -347,6 +351,7 @@ export default class Fabric extends View {
 
     cx.spawn(async (cx) => {
       this.asyncCx = cx;
+      await this.resolvePaths();
       await this.refresh(cx);
       // Vorschau: der Dienst öffnet das Fenster nach dem Start einmal, damit
       // Screenshots ohne Mausklick dieselbe Ansicht wie im Alltag zeigen.
@@ -726,8 +731,21 @@ export default class Fabric extends View {
     }
   }
 
+  /** Einmal beim Start: das CLI und seinen Datenordner finden (Installer, Brew, PATH). */
+  async resolvePaths() {
+    const override = await heddleBinFromEnv(exec);
+    const found = await resolveHeddle({
+      home: home(),
+      override,
+      probe: (binary) => exec(binary, ["config", "show", "--json"], { timeout: 5000 }),
+    });
+    this.heddle = found.binary;
+    this.heddleHome = found.home;
+    this.dir = found.home;
+  }
+
   dbPath() {
-    return databasePath(home());
+    return databaseIn(this.heddleHome);
   }
 
   /** Liest den Stand aus `heddle.db`; true, wenn sich die Ansicht ändert.

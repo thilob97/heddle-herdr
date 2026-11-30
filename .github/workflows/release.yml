@@ -1,0 +1,35 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+      - name: Tests
+        run: |
+          node --test mods/fabric/test/*.test.mjs
+          node --test mods/fabric-sidebar/test/*.test.mjs
+          node --test mods/agents-filtered/test/*.test.mjs
+      - name: Archiv und Prüfsummen bauen
+        run: |
+          mkdir -p dist
+          tar --sort=name --mtime='UTC 2020-01-01' --owner=0 --group=0 --numeric-owner \
+            -czf "dist/heddle-herdr-mods.tar.gz" mods
+          cp install.sh dist/install.sh
+          (cd dist && sha256sum heddle-herdr-mods.tar.gz install.sh > SHA256SUMS)
+      - name: Veröffentlichen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "$GITHUB_REF_NAME" --generate-notes

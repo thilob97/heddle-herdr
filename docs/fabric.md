@@ -7,12 +7,12 @@ Konzept: `docs/concept.md`. Wer davon abweicht, ändert zuerst diese Datei.
 
 | Was | Pfad | Git |
 |---|---|---|
-| CLI | `heddle` (Go, Repo `thilob97/heddle`), installiert als `~/.local/bin/heddle` | — |
+| CLI | `heddle` (Go, Repo `thilob97/heddle`); Installer `~/.local/bin/heddle`, dazu Homebrew, `/usr/local/bin`, `/usr/bin` und `HEDDLE_BIN` | — |
 | CLI-Tests | `make test` im heddle-Repo | — |
 | Roster, Prompts, Vorlagen | SQLite (`config.roster`, `prompts`, `templates` in `$HEDDLE_HOME/heddle.db`); bearbeiten über `heddle team/blueprint/prompt/template …` oder das Fenster | nicht in Git |
-| Mod | `mods/fabric/` (ein Mod, mehrere Ansichten) | getrackt |
-| Mod-Tests | `mods/fabric/test/*.test.mjs` — `node --test mods/fabric/test/` | getrackt |
-| Layout | `layouts/fabric.json` | getrackt |
+| Mod | `mods/fabric/` (ein Mod, mehrere Ansichten), dazu `fabric-sidebar`, `fabric-toast`, `agents-filtered` | getrackt in `thilob97/heddle-herdr` |
+| Mod-Tests | `mods/fabric/test/*.test.mjs` — `node --test mods/fabric/test/*.test.mjs` | getrackt |
+| Layout | `layouts/fabric.json` in `thilob97/herdr-config` (nicht in diesem Repo) | getrackt |
 | Daten | `$HEDDLE_HOME`, Standard `~/.local/share/heddle/` | ignoriert |
 | Worktrees | `~/.herdr/worktrees/<repo-basename>/<branch-slug>`; neue Branches `heddle/T-…`, bestehende `fab/T-…` bleiben | — |
 | Vorschau-Home | `/tmp/heddle-preview/<ID>/` (Home, User-Home, HEDDLE_HOME; eigener Core) | — |
@@ -20,7 +20,7 @@ Konzept: `docs/concept.md`. Wer davon abweicht, ändert zuerst diese Datei.
 | Konfiguration | `~/.config/heddle/config.toml` (`HEDDLE_CONFIG`) | nicht in Git |
 | launchd-Agent `heddle tick` (macOS) | `~/Library/LaunchAgents/dev.heddle.tick.plist`; legt der erste `heddle`-Aufruf idempotent an, `HEDDLE_TICK_AUTOSTART=0` schaltet ab, `HEDDLE_LAUNCH_AGENTS_DIR` lenkt das Verzeichnis um; der Auftrag trägt immer das Standard-Home und ist nicht an ein abweichendes `HEDDLE_HOME` gebunden | — |
 
-Live läuft nur ein installierter heddle-Release (Installer `install.sh` aus dem heddle-Repo nach `~/.local/bin/heddle`; Update = Installer erneut ausführen). Betriebs-Einstellungen (Datenordner, Sperr-Timeout, Wächter-Autostart, Claude-/omp-Pfade …) stehen in `~/.config/heddle/config.toml` (`heddle config show|init`); gesetzte `HEDDLE_*`-Variablen haben Vorrang. launchd-Wächter, `autopilot start` und Workflow-Aktionen vom Typ `heddle` zeigen auf das laufende heddle. Die Mods rufen immer `${home()}/.local/bin/heddle` auf.
+Live läuft nur ein installierter heddle-Release (Installer `install.sh` aus dem heddle-Repo nach `~/.local/bin/heddle`; Update = Installer erneut ausführen). Betriebs-Einstellungen (Datenordner, Sperr-Timeout, Wächter-Autostart, Claude-/omp-Pfade …) stehen in `~/.config/heddle/config.toml` (`heddle config show|init`); gesetzte `HEDDLE_*`-Variablen haben Vorrang. launchd-Wächter, `autopilot start` und Workflow-Aktionen vom Typ `heddle` zeigen auf das laufende heddle. Die Mods suchen das CLI beim Start in dieser Reihenfolge: `HEDDLE_BIN`, `~/.local/bin/heddle`, `/opt/homebrew/bin/heddle`, `/usr/local/bin/heddle`, `/usr/bin/heddle`, `heddle` aus `PATH`. Den Datenordner fragen sie mit `heddle config show --json` ab; damit gelten `HEDDLE_HOME` und `config.toml`.
 
 **Einrichtung.** `heddle settings set attachment_cache ~/.config/herdr-app/data/heddle-cache --from mensch` legt den Anhang-Cache unter das App-Verzeichnis; nur dort kann `image()` Bilder laden. Die Lesemodelle tragen danach absolute Pfade unter `~/.config/herdr-app/data/heddle-cache/<ID>/<datei>`.
 
@@ -313,7 +313,7 @@ Jeder Nachweis läuft als Pipeline. Die Schritte stehen in `.fabric/pipeline.jso
 
 ```json
 {"steps": [
-  {"name": "mod-fabric", "run": "node --test mods/fabric/test/"},
+  {"name": "mod-fabric", "run": "node --test mods/fabric/test/*.test.mjs"},
   {"name": "check-fabric", "run": "herdr-app check mods/fabric"}
 ]}
 ```
@@ -522,7 +522,7 @@ Ein einziger Mod, mehrfach im Layout, Ansicht über `props().view`:
 
 - Der Mod liest die Lesemodelle direkt aus `heddle.db` (`exec /usr/bin/sqlite3 -json`, `PRAGMA query_only=ON`, Schlüssel `index` und `ticket:<ID>`) und pollt `meta.rev`; ohne Änderung lädt er nichts neu.
 - Solange der Inbox-Block existiert (Layout `fabric`), ruft der Mod jede Minute `heddle tick` auf (Abschnitt 4b); ein laufender Tick blockiert keinen zweiten. Board- und Ticket-Karten zeigen bei `stall` „stockt seit …“ mit dem Grund als Tooltip.
-- Geschrieben wird nur über `exec("${home()}/.local/bin/heddle", […])`. Der Mod schreibt nie selbst in Ticket-Dateien.
+- Geschrieben wird nur über `exec(<gefundenes heddle>, […])`. Der Mod schreibt nie selbst in Ticket-Dateien.
 - Gemeinsamer Zustand: `shared("fabric.selected")` (gewähltes Ticket).
 - Aufbau: `main.js` (View, verteilt nach `view`), `model.js` (reine Logik ohne herdr-/gpui-Importe: Gruppieren, Kürzel, Zeitformat, Erwähnungen markieren, Zeitverlauf-Feed: Tagesgruppen und Ereignissätze), `ui.js` (Token und Bausteine), `views/*.js`. `model.js` hat node-Tests.
 - Texte deutsch. Farben nur über `theme()`. Status- und Stufenwörter stehen genau einmal in `model.js`.

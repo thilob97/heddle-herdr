@@ -1,5 +1,5 @@
 {
-  "// why": "Node 26 nimmt bei --test keinen Ordner mehr an; main lädt die Testdatei dieses Ordners. `node --test mods/fabric/test/` bleibt damit der eine Befehl.",
+  "// why": "Node 26 lädt bei `node --test test/` nur main. Die ganze Suite läuft mit `node --test test/*.test.mjs` (siehe README).",
   "type": "module",
   "main": "model.test.mjs"
 }

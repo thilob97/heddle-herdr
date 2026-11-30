@@ -4,12 +4,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { createReader, dataDir, databasePath, logText, parseRows, sqlQuote } from "../db.js";
+import { createReader, dataDir, databaseIn, databasePath, logText, parseRows, sqlQuote } from "../db.js";
 
 test("Datenordner und Datenbank liegen unter ~/.local/share/heddle", () => {
   assert.equal(dataDir("/Users/x"), "/Users/x/.local/share/heddle");
   assert.equal(dataDir("/Users/x/"), "/Users/x/.local/share/heddle");
   assert.equal(databasePath("/Users/x"), "/Users/x/.local/share/heddle/heddle.db");
+});
+
+test("databaseIn baut den Pfad im von heddle genannten Ordner", () => {
+  assert.equal(databaseIn("/tmp/heddle-data"), "/tmp/heddle-data/heddle.db");
+  assert.equal(databaseIn("/tmp/heddle-data/"), "/tmp/heddle-data/heddle.db");
 });
 
 test("sqlQuote verdoppelt einfache Anführungszeichen", () => {
@@ -38,7 +43,7 @@ test("createReader liest read_models, meta und Log über sqlite3", async () => {
   const calls = [];
   const run = async (command, args) => {
     calls.push({ command, args });
-    const sql = args[3];
+    const sql = args[6];
     if (sql.includes("FROM read_models")) {
       return { code: 0, stdout: '[{"value":"{\\"tickets\\":[]}"}]' };
     }
@@ -59,9 +64,9 @@ test("createReader liest read_models, meta und Log über sqlite3", async () => {
     assert.equal(call.command, "/usr/bin/sqlite3");
     assert.deepEqual(call.args.slice(0, 6), ["-json", "-cmd", ".timeout 3000", "-cmd", "PRAGMA query_only=ON", "/x/heddle.db"]);
   }
-  assert.match(calls[0].args[3], /WHERE key = 'index'/);
-  assert.match(calls[1].args[3], /meta/);
-  assert.match(calls[3 - 1].args[3], /LIMIT 50/);
+  assert.match(calls[0].args[6], /WHERE key = 'index'/);
+  assert.match(calls[1].args[6], /meta/);
+  assert.match(calls[3 - 1].args[6], /LIMIT 50/);
 });
 
 test("createReader meldet Fehler und fehlende Zeilen als null", async () => {

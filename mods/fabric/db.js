@@ -19,6 +19,11 @@ export function databasePath(home) {
   return `${dataDir(home)}/heddle.db`;
 }
 
+/** Datenbankdatei in einem bereits ermittelten Datenordner (z. B. aus `heddle config show`). */
+export function databaseIn(dir) {
+  return `${String(dir ?? "").replace(/\/+$/, "")}/heddle.db`;
+}
+
 /** SQL-Stringliteral; nur so gebaute Werte dürfen in Abfragen stehen. */
 export function sqlQuote(value) {
   return `'${String(value ?? "").replace(/'/g, "''")}'`;

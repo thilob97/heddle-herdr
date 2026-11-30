@@ -1,0 +1,8 @@
+# Herdr schreibt Typdefinitionen und Editor-Hilfen bei jedem Start in die Mods.
+mods/**/gpui-kit.d.ts
+mods/**/herdr.d.ts
+mods/*/jsconfig.json
+
+# Lokale Release- und Prüfartefakte
+/dist/
+.DS_Store

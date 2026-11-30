@@ -9,7 +9,8 @@ import {
   setShared, settings, shared, spaces, terminals, theme,
 } from "herdr";
 import * as model from "./model.js";
-import { createReader, databasePath } from "./db.js";
+import { createReader, databaseIn } from "./db.js";
+import { defaultHeddleBinary, defaultHeddleHome, heddleBinFromEnv, resolveHeddle } from "./heddle.js";
 
 const db = createReader(exec);
 
@@ -46,15 +47,6 @@ function normalizeIndex(raw) {
     fabrics: Array.isArray(raw?.fabrics) ? raw.fabrics : [],
     alarm: raw?.alarm ?? null,
   };
-}
-
-function dbPath() {
-  return databasePath(home());
-}
-
-/** Die Fabric-CLI: der installierte heddle-Build. */
-function heddleBin() {
-  return `${home()}/.local/bin/heddle`;
 }
 
 function statusColor(t, status) {
@@ -532,9 +524,14 @@ export default class FabricSidebar extends View {
     // `undefined` = noch nie gelesen; `null` = Datenbank ohne `meta.rev`.
     this.rev = undefined;
     this.tickRunning = false;
+    // Bis `resolvePaths` geantwortet hat, gelten die Installer-Pfade.
+    this.heddle = defaultHeddleBinary(home());
+    this.heddleHome = defaultHeddleHome(home());
+    this.pathsResolved = false;
     if (checking()) return;
 
     const reload = async (cx) => {
+      await this.resolvePaths();
       const changed = await this.load();
       if (changed && !this.closed) cx.notify();
     };
@@ -550,6 +547,24 @@ export default class FabricSidebar extends View {
     });
   }
 
+  /** Einmal beim Start: das CLI und seinen Datenordner finden (Installer, Brew, PATH). */
+  async resolvePaths() {
+    if (this.pathsResolved) return;
+    this.pathsResolved = true;
+    const override = await heddleBinFromEnv(exec);
+    const found = await resolveHeddle({
+      home: home(),
+      override,
+      probe: (binary) => exec(binary, ["config", "show", "--json"], { timeout: 5000 }),
+    });
+    this.heddle = found.binary;
+    this.heddleHome = found.home;
+  }
+
+  databaseFile() {
+    return databaseIn(this.heddleHome);
+  }
+
   tick(cx) {
     if (this.tickRunning) return;
     const now = Date.now();
@@ -557,7 +572,7 @@ export default class FabricSidebar extends View {
     setShared("fabric.tickAttempt", now);
     this.tickRunning = true;
     cx.spawn(async () => {
-      const call = (args, timeout) => exec(heddleBin(), args, {
+      const call = (args, timeout) => exec(this.heddle, args, {
         cwd: appHome(), timeout,
       });
       try {
@@ -590,7 +605,7 @@ export default class FabricSidebar extends View {
     try {
       let rev = null;
       try {
-        rev = await db.metaValue(dbPath(), "rev");
+        rev = await db.metaValue(this.databaseFile(), "rev");
       } catch {
         rev = null;
       }
@@ -598,7 +613,7 @@ export default class FabricSidebar extends View {
       this.rev = rev;
       let text = null;
       try {
-        text = await db.readModel(dbPath(), "index");
+        text = await db.readModel(this.databaseFile(), "index");
       } catch (error) {
         this.index = null;
         this.loadError = message(error);
@@ -633,7 +648,7 @@ export default class FabricSidebar extends View {
     cx.notify();
     let failure = null;
     try {
-      const result = await exec(heddleBin(), ["orchestrator", "start", team], {
+      const result = await exec(this.heddle, ["orchestrator", "start", team], {
         cwd: appHome(), timeout: 120000,
       });
       if (result?.code !== 0) {
@@ -661,7 +676,7 @@ export default class FabricSidebar extends View {
     const command = action === "ack" ? ["alarm", "ack"] : ["autopilot", "resume"];
     let failure = null;
     try {
-      const result = await exec(heddleBin(), command, {
+      const result = await exec(this.heddle, command, {
         cwd: appHome(), timeout: 30000,
       });
       if (result?.code !== 0) {
