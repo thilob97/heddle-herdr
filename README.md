@@ -13,6 +13,24 @@ eine gefilterte Agentenliste.
 | `fabric-toast` | Benachrichtigungen aus Fabric mit „Öffnen“-Knopf. |
 | `agents-filtered` | Die normale Agentenliste ohne die Karten, die bereits die Fabric-Seitenleiste zeigt. |
 
+## Screenshots
+
+**Board** – Entwurf bis Fertig; T-4 wartet in der Prüfung.
+
+![Fabric-Board mit fünf Stufen](docs/screenshots/board.png)
+
+**Ticket** – T-4 mit Abnahmekriterien, Checks, Urteil und Verlauf.
+
+![Ticket-Detail mit Verlauf](docs/screenshots/ticket-verlauf.png)
+
+**Seitenleiste** – Fabric, laufender Orchestrator und Agent.
+
+![Fabric-Seitenleiste mit Orchestrator](docs/screenshots/sidebar.png)
+
+**Posteingang** – offene Entscheidung, Prüfung und Frage an den Menschen.
+
+![Posteingang mit Entscheidung, Prüfung und Frage](docs/screenshots/inbox.png)
+
 Die Mods schreiben nie selbst. Jede Änderung läuft über die CLI `heddle`; gelesen
 wird die SQLite-Datenbank (`heddle.db`) ausschließlich mit
 `/usr/bin/sqlite3 -json` und `PRAGMA query_only=ON`.
