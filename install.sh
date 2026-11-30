@@ -1,12 +1,13 @@
 #!/bin/sh
-# Installiert die heddle-Mods in Herdrs Mod-Ordner:
+# Installiert die heddle-Mods und -Layouts in Herdrs App-Ordner:
 #   ${HERDR_APP_HOME:-~/.config/herdr-app}/mods/<name>
+#   ${HERDR_APP_HOME:-~/.config/herdr-app}/layouts/<name>.json
 #
 #   ./install.sh                     neuestes Release laden und kopieren
 #   ./install.sh --version v1.2.3    bestimmtes Release
 #   ./install.sh --from-dir .        aus diesem Checkout kopieren
 #   ./install.sh --link              Checkout verlinken (Entwicklung, Hot Reload)
-#   ./install.sh --uninstall         die zuletzt installierten Mods entfernen
+#   ./install.sh --uninstall         die zuletzt installierten Mods/Layouts entfernen
 #
 # Herdr lädt `mods/<name>/` live nach; `--link` zeigt auf den Checkout, damit
 # jede gespeicherte Datei sofort ankommt.
@@ -14,11 +15,13 @@ set -eu
 
 REPO="thilob97/heddle-herdr"
 MODS="fabric fabric-sidebar fabric-toast agents-filtered"
+LAYOUTS="fabric"
 ASSET="heddle-herdr-mods.tar.gz"
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 APP_HOME=${HERDR_APP_HOME:-${HOME}/.config/herdr-app}
 DEST="${APP_HOME}/mods"
+LAYOUT_DEST="${APP_HOME}/layouts"
 MANIFEST="${APP_HOME}/heddle-herdr-install.txt"
 
 MODE="download"
@@ -37,7 +40,7 @@ cleanup() { [ -z "$TMP" ] || rm -rf "$TMP"; }
 trap cleanup EXIT HUP INT TERM
 
 usage() {
-  sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -69,15 +72,26 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+manifest_entries() {
+  [ -f "$MANIFEST" ] || return 0
+  grep -v '^#' "$MANIFEST" 2>/dev/null | grep -v '^$' || true
+}
+
 if [ "$UNINSTALL" -eq 1 ]; then
-  names=$MODS
-  if [ -f "$MANIFEST" ]; then
-    names=$(grep -v '^#' "$MANIFEST" 2>/dev/null | grep -v '^$' || true)
-    [ -n "$names" ] || names=$MODS
+  entries=$(manifest_entries)
+  if [ -z "$entries" ]; then
+    entries=""
+    for name in $MODS; do entries="$entries mods/$name"; done
+    for name in $LAYOUTS; do entries="$entries layouts/${name}.json"; done
   fi
-  for name in $names; do
-    target="${DEST}/${name}"
-    if [ -L "$target" ] || [ -d "$target" ]; then
+  for entry in $entries; do
+    case "$entry" in
+      # Neues Format: Pfad relativ zum App-Ordner (mods/..., layouts/...).
+      */*) target="${APP_HOME}/${entry}" ;;
+      # Altes Manifest: nur der Mod-Name.
+      *) target="${DEST}/${entry}" ;;
+    esac
+    if [ -L "$target" ] || [ -e "$target" ]; then
       rm -rf -- "$target"
       say "entfernt: $target"
     fi
@@ -89,13 +103,19 @@ fi
 
 managed() {
   [ -f "$MANIFEST" ] || return 1
-  grep -qx -- "$1" "$MANIFEST"
+  if grep -qxF -- "$1" "$MANIFEST"; then return 0; fi
+  # Altes Manifest listete Mods ohne "mods/"-Präfix.
+  case "$1" in
+    mods/*) grep -qxF -- "${1#mods/}" "$MANIFEST" ;;
+    *) return 1 ;;
+  esac
 }
 
 prepare_target() {
-  target=$1
+  key=$1
+  target=$2
   if [ -L "$target" ] || [ -e "$target" ]; then
-    if managed "$name" || [ "$FORCE" -eq 1 ]; then
+    if managed "$key" || [ "$FORCE" -eq 1 ]; then
       rm -rf -- "$target"
     else
       die "$target existiert und stammt nicht von diesem Installer. Vorhandenes entfernen oder --force nutzen."
@@ -167,9 +187,10 @@ case "$MODE" in
 esac
 
 mkdir -p "$DEST"
+INSTALLED=""
 
 for name in $MODS; do
-  prepare_target "${DEST}/${name}"
+  prepare_target "mods/${name}" "${DEST}/${name}"
   if [ "$MODE" = "link" ]; then
     ln -s "$(CDPATH= cd -- "$SOURCE/mods/$name" && pwd)" "${DEST}/${name}"
     say "verlinkt: ${DEST}/${name}"
@@ -179,11 +200,31 @@ for name in $MODS; do
     rm -f "${DEST}/${name}/gpui-kit.d.ts" "${DEST}/${name}/herdr.d.ts" "${DEST}/${name}/jsconfig.json"
     say "kopiert: ${DEST}/${name}"
   fi
+  INSTALLED="${INSTALLED} mods/${name}"
+done
+
+for name in $LAYOUTS; do
+  src="${SOURCE}/layouts/${name}.json"
+  if [ ! -f "$src" ]; then
+    # Alte Releases kennen noch keine Layouts.
+    say "übersprungen: layouts/${name}.json ist im Paket nicht enthalten"
+    continue
+  fi
+  mkdir -p "$LAYOUT_DEST"
+  prepare_target "layouts/${name}.json" "${LAYOUT_DEST}/${name}.json"
+  if [ "$MODE" = "link" ]; then
+    ln -s "$(CDPATH= cd -- "${SOURCE}/layouts" && pwd)/${name}.json" "${LAYOUT_DEST}/${name}.json"
+    say "verlinkt: ${LAYOUT_DEST}/${name}.json"
+  else
+    cp "$src" "${LAYOUT_DEST}/${name}.json"
+    say "kopiert: ${LAYOUT_DEST}/${name}.json"
+  fi
+  INSTALLED="${INSTALLED} layouts/${name}.json"
 done
 
 {
   printf '# Von heddle-herdr installiert (%s)\n' "$MODE"
-  for name in $MODS; do printf '%s\n' "$name"; done
+  for entry in $INSTALLED; do printf '%s\n' "$entry"; done
 } > "$MANIFEST"
 
 if [ "$VERIFY" -eq 1 ] && command -v herdr-app >/dev/null 2>&1; then
@@ -192,4 +233,4 @@ if [ "$VERIFY" -eq 1 ] && command -v herdr-app >/dev/null 2>&1; then
   done
 fi
 
-say "Fertig. Herdr lädt die Mods aus ${DEST}."
+say "Fertig. Herdr lädt die Mods aus ${DEST} und die Layouts aus ${LAYOUT_DEST}."

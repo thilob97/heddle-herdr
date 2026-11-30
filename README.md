@@ -35,8 +35,11 @@ curl -fsSL https://raw.githubusercontent.com/thilob97/heddle-herdr/main/install.
 ```
 
 Das lädt das neueste Release-Archiv, prüft die SHA-256-Summe und kopiert die vier
-Mods nach `${HERDR_APP_HOME:-~/.config/herdr-app}/mods/<name>`. Danach prüft der
-Installer jeden Mod mit `herdr-app check`, sofern die App installiert ist.
+Mods nach `${HERDR_APP_HOME:-~/.config/herdr-app}/mods/<name>` sowie das
+Fabric-Layout nach `${HERDR_APP_HOME:-~/.config/herdr-app}/layouts/fabric.json`.
+Danach prüft der Installer jeden Mod mit `herdr-app check`, sofern die App
+installiert ist. Eine vorhandene Datei, die nicht von diesem Installer stammt,
+ersetzt er nur mit `--force`.
 
 Bestimmtes Release, lokales Archiv oder Checkout:
 
@@ -51,8 +54,8 @@ cd heddle-herdr
 
 ### Aktualisieren
 
-Den Installer erneut ausführen. Bereits installierte Mods werden ersetzt; der
-Mod-Ordner wird von Herdr live neu geladen.
+Den Installer erneut ausführen. Bereits installierte Mods und Layouts werden
+ersetzt; der Mod-Ordner wird von Herdr live neu geladen.
 
 ```sh
 cd heddle-herdr && git pull && ./install.sh --from-dir .
@@ -65,7 +68,7 @@ cd heddle-herdr && ./install.sh --uninstall
 ```
 
 Der Installer merkt sich in `$HERDR_APP_HOME/heddle-herdr-install.txt`, welche Mods
-er angelegt hat, und entfernt nur diese.
+und Layouts er angelegt hat, und entfernt nur diese.
 
 ### Windows
 
@@ -75,8 +78,9 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
 Optionen wie `-Link`, `-FromDir`, `-Version v1.0.0`, `-Uninstall` und `-Force`
-entsprechen dem Shell-Installer. `-Link` legt Junctions an, braucht also keine
-Administratorrechte.
+entsprechen dem Shell-Installer. `-Link` legt für Mods Junctions an, braucht also
+keine Administratorrechte; das Layout wird als Symlink verlinkt, ersatzweise als
+Hardlink auf dasselbe Laufwerk.
 
 ## Entwicklung
 
@@ -86,9 +90,10 @@ cd ~/Developer/heddle-herdr
 ./install.sh --link
 ```
 
-`--link` setzt für jeden Mod einen Symlink auf den Checkout. Herdr lädt
-`mods/<name>/` live nach: eine gespeicherte Datei erscheint ohne Neustart. Nach
-dem ersten Anlegen neuer Mod-Namen hilft ein Neustart der App.
+`--link` setzt für jeden Mod einen Symlink und für das Layout einen Symlink auf
+den Checkout. Herdr lädt `mods/<name>/` live nach: eine gespeicherte Datei
+erscheint ohne Neustart. Nach dem ersten Anlegen neuer Mod-Namen hilft ein
+Neustart der App.
 
 Prüfen:
 
@@ -112,6 +117,7 @@ mods/fabric/            Fenster, Leser, Ansichten, Tests
 mods/fabric-sidebar/    Seitenleiste, Leser, Tests
 mods/fabric-toast/      Toast-Variante
 mods/agents-filtered/   gefilterte Agentenliste
+layouts/fabric.json     Fabric-Layout (Seitenleiste, Board, Agenten)
 docs/                   Konzept, Vertrag, UI-Spezifikation, QA
 .fabric/                Projekt-/Prüfdateien für heddle-Teams
 install.sh              Installer (POSIX)

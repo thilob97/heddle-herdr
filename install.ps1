@@ -1,13 +1,13 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-  Installiert die heddle-Mods in Herdrs Mod-Ordner
-  ($env:HERDR_APP_HOME oder ~/.config/herdr-app)\mods\<name>.
+  Installiert die heddle-Mods und -Layouts in Herdrs App-Ordner
+  ($env:HERDR_APP_HOME oder ~/.config/herdr-app)\mods\<name> bzw. \layouts\<name>.json.
 
 .DESCRIPTION
   Ohne Optionen wird das neueste Release geladen und kopiert.
   -Link verlinkt einen Checkout (Entwicklung, Hot Reload),
-  -FromDir kopiert aus einem Checkout, -Uninstall entfernt die Mods.
+  -FromDir kopiert aus einem Checkout, -Uninstall entfernt Mods und Layouts.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File install.ps1
@@ -28,11 +28,13 @@ param(
 $ErrorActionPreference = "Stop"
 $Repo = "thilob97/heddle-herdr"
 $Mods = @("fabric", "fabric-sidebar", "fabric-toast", "agents-filtered")
+$Layouts = @("fabric")
 $Asset = "heddle-herdr-mods.tar.gz"
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $AppHome = if ($env:HERDR_APP_HOME) { $env:HERDR_APP_HOME } else { Join-Path $HOME ".config\herdr-app" }
 $Dest = Join-Path $AppHome "mods"
+$LayoutDest = Join-Path $AppHome "layouts"
 $Manifest = Join-Path $AppHome "heddle-herdr-install.txt"
 
 function Say($text) { Write-Host $text }
@@ -43,23 +45,48 @@ function Get-Managed {
   return @(Get-Content -LiteralPath $Manifest | Where-Object { $_ -and -not $_.StartsWith("#") })
 }
 
+function Test-Target($path) {
+  try { return [bool](Get-Item -LiteralPath $path -Force -ErrorAction Stop) } catch { return $false }
+}
+
 function Remove-Target($path) {
-  if (-not (Test-Path -LiteralPath $path)) { return }
+  if (-not (Test-Target $path)) { return }
   $item = Get-Item -LiteralPath $path -Force
   if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
     # Junction/Symlink: nur die Verknüpfung löschen, nie das Ziel.
-    [System.IO.Directory]::Delete($path)
+    if ($item.PSIsContainer) {
+      [System.IO.Directory]::Delete($path)
+    } else {
+      [System.IO.File]::Delete($path)
+    }
   } else {
     Remove-Item -LiteralPath $path -Recurse -Force
   }
 }
 
+function New-FileLink($path, $target) {
+  try {
+    New-Item -ItemType SymbolicLink -Path $path -Target $target -ErrorAction Stop | Out-Null
+    Say "verlinkt: $path"
+  } catch {
+    # Ohne Developer Mode/Admin bleibt der Hardlink; er braucht dasselbe Laufwerk.
+    New-Item -ItemType HardLink -Path $path -Target $target -ErrorAction Stop | Out-Null
+    Say "verlinkt (Hardlink): $path"
+  }
+}
+
 if ($Uninstall) {
   $names = Get-Managed
-  if ($names.Count -eq 0) { $names = $Mods }
-  foreach ($name in $names) {
-    $target = Join-Path $Dest $name
-    if (Test-Path -LiteralPath $target) {
+  if ($names.Count -eq 0) {
+    $names = @($Mods | ForEach-Object { "mods/$_" }) + @($Layouts | ForEach-Object { "layouts/$_.json" })
+  }
+  foreach ($entry in $names) {
+    $target = if ($entry.Contains("/")) {
+      Join-Path $AppHome $entry
+    } else {
+      Join-Path $Dest $entry
+    }
+    if (Test-Target $target) {
       Remove-Target $target
       Say "entfernt: $target"
     }
@@ -117,11 +144,13 @@ try {
 
   New-Item -ItemType Directory -Path $Dest -Force | Out-Null
   $managed = Get-Managed
+  $installed = @()
 
   foreach ($name in $Mods) {
+    $entry = "mods/$name"
     $target = Join-Path $Dest $name
-    if (Test-Path -LiteralPath $target) {
-      if (($managed -contains $name) -or $Force) {
+    if (Test-Target $target) {
+      if (($managed -contains $entry) -or ($managed -contains $name) -or $Force) {
         Remove-Target $target
       } else {
         Die "$target existiert und stammt nicht von diesem Installer. Vorhandenes entfernen oder -Force nutzen."
@@ -137,9 +166,35 @@ try {
       }
       Say "kopiert: $target"
     }
+    $installed += $entry
   }
 
-  $lines = @("# Von heddle-herdr installiert ($(if ($Link) { 'link' } else { 'copy' }))") + $Mods
+  foreach ($name in $Layouts) {
+    $src = Join-Path (Join-Path $Source "layouts") "$name.json"
+    if (-not (Test-Path -LiteralPath $src)) {
+      Say "übersprungen: layouts/$name.json ist im Paket nicht enthalten"
+      continue
+    }
+    New-Item -ItemType Directory -Path $LayoutDest -Force | Out-Null
+    $entry = "layouts/$name.json"
+    $target = Join-Path $LayoutDest "$name.json"
+    if (Test-Target $target) {
+      if (($managed -contains $entry) -or $Force) {
+        Remove-Target $target
+      } else {
+        Die "$target existiert und stammt nicht von diesem Installer. Vorhandenes entfernen oder -Force nutzen."
+      }
+    }
+    if ($Link) {
+      New-FileLink $target $src
+    } else {
+      Copy-Item -LiteralPath $src -Destination $target
+      Say "kopiert: $target"
+    }
+    $installed += $entry
+  }
+
+  $lines = @("# Von heddle-herdr installiert ($(if ($Link) { 'link' } else { 'copy' }))") + $installed
   Set-Content -LiteralPath $Manifest -Value $lines -Encoding ASCII
 
   if (-not $NoVerify -and (Get-Command herdr-app -ErrorAction SilentlyContinue)) {
@@ -148,7 +203,7 @@ try {
       if ($LASTEXITCODE -ne 0) { Die "herdr-app check $name fehlgeschlagen" }
     }
   }
-  Say "Fertig. Herdr lädt die Mods aus $Dest."
+  Say "Fertig. Herdr lädt die Mods aus $Dest und die Layouts aus $LayoutDest."
 } finally {
   Remove-Item -LiteralPath $Temp -Recurse -Force -ErrorAction SilentlyContinue
 }

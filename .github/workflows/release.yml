@@ -24,7 +24,7 @@ jobs:
         run: |
           mkdir -p dist
           tar --sort=name --mtime='UTC 2020-01-01' --owner=0 --group=0 --numeric-owner \
-            -czf "dist/heddle-herdr-mods.tar.gz" mods
+            -czf "dist/heddle-herdr-mods.tar.gz" mods layouts
           cp install.sh dist/install.sh
           (cd dist && sha256sum heddle-herdr-mods.tar.gz install.sh > SHA256SUMS)
       - name: Veröffentlichen
