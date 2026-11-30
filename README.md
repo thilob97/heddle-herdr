@@ -31,6 +31,23 @@ eine gefilterte Agentenliste.
 
 ![Posteingang mit Entscheidung, Prüfung und Frage](docs/screenshots/inbox.png)
 
+### Videos
+
+Drei Abläufe aus derselben Demo, als animiertes WebP inline und als MP4
+verlinkt. Erzeugt mit `scripts/videos.sh` aus einer isolierten Instanz.
+
+**Board → Ticket → Änderungen → Abnehmen** · [MP4](docs/videos/board-ticket.mp4)
+
+![Board, Ticket, Diff und Abnehmen-Dialog](docs/videos/board-ticket.webp)
+
+**Neues Ticket anlegen** · [MP4](docs/videos/neues-ticket.mp4)
+
+![Neues Ticket anlegen und im Board sehen](docs/videos/neues-ticket.webp)
+
+**Posteingang → Frage beantworten** · [MP4](docs/videos/posteingang.mp4)
+
+![Frage im Posteingang beantworten](docs/videos/posteingang.webp)
+
 Die Mods schreiben nie selbst. Jede Änderung läuft über die CLI `heddle`; gelesen
 wird die SQLite-Datenbank (`heddle.db`) ausschließlich mit
 `/usr/bin/sqlite3 -json` und `PRAGMA query_only=ON`.
