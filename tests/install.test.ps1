@@ -13,7 +13,7 @@ $layout = Join-Path $app "layouts\fabric.json"
 function Fail($message) { throw "FAIL: $message" }
 
 function Invoke-Installer([string[]]$InstallerArgs) {
-  & pwsh -NoProfile -ExecutionPolicy Bypass -File $installer @InstallerArgs
+  & pwsh -NoProfile -ExecutionPolicy Bypass -File $installer @InstallerArgs 2>&1 | Out-Host
   return $LASTEXITCODE
 }
 
