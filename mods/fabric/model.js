@@ -1977,11 +1977,30 @@ export function history(ticket, events) {
   return rows.sort((a, b) => a.at - b.at);
 }
 
-/** Ende des Verlaufs im Scrollbereich: Index 0 ist der Text, danach folgen
- *  `history()`s Kopfzeile und Zeilen. Ohne Zeilen steht dort die Leerzeile. */
-export function historyEndIndex(ticket, events) {
+/** Ende des Verlaufs im Scrollbereich. Direkte Kinder sind, in dieser Folge:
+ *  die Karten (`cards` > 0), der Text, die Änderungen (`changes`) und dann
+ *  `history()`s Kopfzeile mit Zeilen — ohne Zeilen die Leerzeile. */
+export function historyEndIndex(ticket, events, { cards = 0, changes = false } = {}) {
   const rows = history(ticket, events);
-  return rows.length ? 1 + rows.length : 2;
+  return (Number(cards) > 0 ? 1 : 0) + (changes ? 1 : 0) + 1 + Math.max(rows.length, 1);
+}
+
+/** Wohin der Verlauf beim Öffnen springt: `{ index, scroll }`. Offene Karten
+ *  gehören nach oben; dann bleibt die Ansicht am Anfang (`scroll: false`). */
+export function historyOpenView(ticket, events, { cards = [], changes = false } = {}) {
+  const list = Array.isArray(cards) ? cards : [];
+  return {
+    index: historyEndIndex(ticket, events, { cards: list.length, changes }),
+    scroll: !list.some((card) => card?.status === "open"),
+  };
+}
+
+/** Ob der geladene Text in den Editor gehört. `EditorState.set_value` setzt
+ *  Cursor und Scrollposition auf den Anfang zurück; ein Refresh mit gleichem
+ *  Inhalt darf das nicht, eine ungespeicherte Eingabe erst recht nicht. */
+export function shouldReplaceEditorText(editorValue, savedValue, incoming) {
+  if (isDirty(editorValue, savedValue)) return false;
+  return isDirty(incoming, savedValue);
 }
 
 // ---------- Zeitverlauf (Feed) ----------

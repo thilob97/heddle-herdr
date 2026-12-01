@@ -275,6 +275,7 @@ function changesDiff(app, cx, t) {
       .when(app.changesLoadingFile, (el) => el.child(ui.spinner(t))))
     .child(
       div()
+        .id("fabric-ticket-diff")
         .w_full()
         .max_h(320)
         .overflow_y_scrollbar()
@@ -749,7 +750,7 @@ function checksField(app, cx, t, ticket) {
           onClick: (cx) => { app.checksOpen = !app.checksOpen; cx.notify(); },
         }))))
       .when(app.checksOpen && Boolean(checks.tail), (el) => el.child(
-        div().w_full().max_h(180).overflow_y_scrollbar().p(S.s).rounded(ui.RADIUS.s)
+        div().id("fabric-ticket-checks").w_full().max_h(180).overflow_y_scrollbar().p(S.s).rounded(ui.RADIUS.s)
           .border_1().border_color(t.border).bg(t.background)
           .text_size(T.xs).text_color(t.muted).whitespace_normal().child(checks.tail))))
     .when(Boolean(app.errorFor("verify")), (el) =>
@@ -922,6 +923,7 @@ function properties(app, cx, t, ticket, { compact = false } = {}) {
     .border_color(t.border)
     .child(
       v_flex()
+        .id("fabric-ticket-props")
         .flex_1()
         .min_h(0)
         .w_full()
@@ -1017,6 +1019,13 @@ export function renderTicket(app, cx, t) {
           })
           : null,
       }));
+  }
+  // Ein ausdrücklich angefordertes Scrollen (Ticket öffnen, Kommentar senden)
+  // landet hier im ersten Frame mit Ticket-Inhalt. Im Ladezustand oben bleibt
+  // der Wunsch stehen, weil es dort keine Verlaufs-Kinder gibt.
+  if (app.pendingHistoryScroll) {
+    app.pendingHistoryScroll = false;
+    try { app.historyScroll.scroll_to_item(app.historyLastIndex); } catch { /* noch kein Layout */ }
   }
   const headBlock = ticketHeader(app, cx, t, ticket);
   const titleBar = titleBlock(app, cx, t, ticket);

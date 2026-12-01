@@ -157,7 +157,8 @@ export default class Fabric extends View {
     this.propsEndIndex = 0;
     // Ein Dropdown ist zugleich offen; ein gemeinsamer Handle reicht.
     this.dropdownScroll = VirtualListScrollHandle.new();
-    this.needsHistoryScroll = false;
+    this.historyAutoScroll = false;
+    this.pendingHistoryScroll = false;
     this.compact = false;
     this.windowWidth = 0;
     this.baseInput = InputState.new({ placeholder: "Basis-Branch, z. B. main" });
@@ -372,6 +373,8 @@ export default class Fabric extends View {
         this.ensurePrograms(cx);
         this.ensureReposQuiet(cx);
         this.ensurePage(cx);
+        // Das Fenster öffnet sich auf einer Ticket-Route: einmal ans Ende.
+        if (this.currentRoute().page === "ticket") this.scrollHistory();
       }
       this.watchLoop(cx);
       // Genau eine Instanz hört auf die Kürzel: der immer eingehängte Dienst.
@@ -473,6 +476,7 @@ export default class Fabric extends View {
   }
 
   resetTicketEditing() {
+    this.pendingHistoryScroll = false;
     this.imageOpen = null;
     this.titleEdit = null;
     this.bodyEditing = false;
@@ -812,11 +816,10 @@ export default class Fabric extends View {
       this.resetTicketEditing();
       changed = true;
     }
+    // Kein Scrollen im Refresh: ein Hintergrund-Refresh darf die Ansicht nicht
+    // bewegen. Gescrollt wird nur bei einer ausdrücklichen Aktion (Ticket
+    // öffnen, Kommentar senden) — siehe scrollHistory().
     changed = (await this.loadTicket()) || changed;
-    if (this.needsHistoryScroll && this.isApp) {
-      this.needsHistoryScroll = false;
-      try { this.historyScroll.scroll_to_item(this.historyLastIndex); } catch { /* noch kein Layout */ }
-    }
     if (this.openId && this.index && !this.ticket
         && !this.index.tickets.some((ticket) => ticket?.id === this.openId)) {
       this.openId = null;
@@ -841,6 +844,7 @@ export default class Fabric extends View {
       this.ticketFor = null;
       this.ticketRev = undefined;
       this.attachmentPaths = new Map();
+      this.updateHistoryTarget();
       return had;
     }
     if (this.ticketFor === id && this.ticketRev === this.dataRev && this.ticket) return false;
@@ -863,20 +867,23 @@ export default class Fabric extends View {
       this.ticket = JSON.parse(text);
       this.ticketError = null;
       this.attachmentPaths = model.attachmentPaths(this.ticket);
+      this.updateHistoryTarget();
       if (this.bodyFor !== id) {
         this.bodyFor = id;
         this.bodySaved = this.ticket.body ?? "";
         this.bodyEditor = this.newEditor("markdown", this.bodySaved);
         this.bodyEditor.on("paste_other", (_event, cx) => { this.pasteImage("body", cx); });
         this.bodyEditing = false;
-        const cards = model.ticketCards(this.ticket, this.events);
-        // Mit offenen Karten beginnt das Ticket oben bei „Zu entscheiden“,
-        // nicht am Ende des Verlaufs.
-        this.needsHistoryScroll = !cards.some((card) => card.status === "open");
-        this.historyLastIndex = model.historyEndIndex(this.ticket, this.events) + (cards.length ? 1 : 0);
-      } else if (this.bodyEditor && !model.isDirty(this.bodyEditor.value(), this.bodySaved)) {
-        this.bodySaved = this.ticket.body ?? "";
-        this.bodyEditor.set_value(this.bodySaved);
+      } else if (this.bodyEditor) {
+        const incoming = this.ticket.body ?? "";
+        if (model.shouldReplaceEditorText(this.bodyEditor.value(), this.bodySaved, incoming)) {
+          // `set_value` setzt Cursor und Scrollposition zurück: nur ein wirklich
+          // anderer Text darf das, ein Refresh mit gleichem Inhalt nicht.
+          this.bodyEditor.set_value(incoming);
+          this.bodySaved = incoming;
+        } else if (!model.isDirty(this.bodyEditor.value(), this.bodySaved)) {
+          this.bodySaved = incoming;
+        }
       }
       if (this.titleEdit && !model.isDirty(this.titleEdit.value(), this.titleSaved)) {
         this.titleSaved = this.ticket.title ?? "";
@@ -1388,20 +1395,41 @@ export default class Fabric extends View {
     if (next) {
       cx.spawn(async (cx) => {
         await this.loadTicket();
-        this.scrollHistory(cx);
+        this.scrollHistory();
         if (!this.closed) this.notifyNow();
       });
     }
   }
 
-  scrollHistory(cx) {
+  /** Ziel und Absicht des Verlaufs-Scrolls aus dem geladenen Ticket. Der Index
+   *  zählt die direkten Kinder des Scrollbereichs (Karten, Text, Änderungen,
+   *  Kopfzeile, Zeilen); `scroll` ist false, solange offene Karten oben stehen. */
+  updateHistoryTarget() {
+    if (!this.ticket) {
+      this.historyLastIndex = 1;
+      this.historyAutoScroll = false;
+      return;
+    }
+    const view = model.historyOpenView(this.ticket, this.events, {
+      cards: model.ticketCards(this.ticket, this.events),
+      changes: this.ticket.status === "review" && Boolean(this.ticket.branch),
+    });
+    this.historyLastIndex = view.index;
+    this.historyAutoScroll = view.scroll;
+  }
+
+  /** Verlauf ans Ende holen — nur nach einer ausdrücklichen Aktion: Ticket
+   *  öffnen (ohne offene Karten) oder Kommentar senden (`force`). Ein Refresh
+   *  ruft das nie; sonst würde die Ansicht unter dem Lesenden wegspringen.
+   *
+   *  Der Wunsch wird gemerkt und in der ersten Frame mit Ticket-Inhalt
+   *  ausgeführt (`renderTicket`): ein `scroll_to_item` aus dem Ladezustand
+   *  heraus fiele auf ein Layout ohne diese Kinder und verpuffte. */
+  scrollHistory({ force = false } = {}) {
     if (!this.isApp) return;
-    const toEnd = () => {
-      try { this.historyScroll.scroll_to_item(this.historyLastIndex); } catch { /* noch kein Layout */ }
-    };
-    const timer = cx?.timer;
-    toEnd();
-    timer?.after(60, toEnd);
+    if (!force && !this.historyAutoScroll) return;
+    this.pendingHistoryScroll = true;
+    this.notifyNow();
   }
 
   back(cx) {
@@ -1428,7 +1456,7 @@ export default class Fabric extends View {
         this.ticket = null;
         if (cx) cx.spawn(async (cx) => {
           await this.loadTicket();
-          this.scrollHistory(cx);
+          this.scrollHistory();
           if (!this.closed) this.notifyNow();
         });
       }
@@ -3367,6 +3395,9 @@ export default class Fabric extends View {
       this.commentInput.set_value("");
       this.clearMentions();
       await this.loadTicket();
+      // Ausdrückliche Aktion: der neue Kommentar soll sichtbar sein.
+      this.updateHistoryTarget();
+      this.scrollHistory({ force: true });
     }
     this.notifyNow();
   }

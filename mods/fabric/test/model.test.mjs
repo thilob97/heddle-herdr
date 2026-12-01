@@ -182,6 +182,44 @@ test("Verlaufsende: Text, Kopfzeile, zwei Kommentare, fremde Weckzeilen zählen 
   assert.equal(historyEndIndex(null, null), 2);
 });
 
+test("Verlaufsziel beim Öffnen: Karten, Text, Änderungen, Kopfzeile, Zeilen", async () => {
+  const { historyOpenView } = await import("../model.js");
+  const ticket = {
+    id: "T-1",
+    status: "review",
+    branch: "fab/T-1-x",
+    comments: [{ at: 10, text: "eins" }],
+  };
+  const events = [{ kind: "wake", ticket: "T-1", at: 20, target: "ada", text: "geweckt" }];
+
+  // Text (0), Kopfzeile (1), zwei Zeilen (2, 3).
+  assert.deepEqual(historyOpenView(ticket, events), { index: 3, scroll: true });
+  // Änderungen stehen zwischen Text und Verlauf.
+  assert.deepEqual(historyOpenView(ticket, events, { changes: true }), { index: 4, scroll: true });
+  // Offene Karten gehören nach oben: Index zählt sie mit, gescrollt wird nicht.
+  const open = [{ kind: "decision", status: "open" }];
+  assert.deepEqual(historyOpenView(ticket, events, { cards: open }), { index: 4, scroll: false });
+  // Entschiedene Karten scrollen weiterhin ans Ende.
+  const decided = [{ kind: "decision", status: "decided" }];
+  assert.deepEqual(historyOpenView(ticket, events, { cards: decided }), { index: 4, scroll: true });
+  // Ohne Verlauf bleibt die Leerzeile das letzte Kind.
+  assert.deepEqual(historyOpenView({ id: "T-1", comments: [] }, [], { changes: true }), { index: 3, scroll: true });
+});
+
+test("Editor-Text nur bei echter Änderung ersetzen (Scrollposition bleibt)", async () => {
+  const { shouldReplaceEditorText } = await import("../model.js");
+  const body = "Zeile 1\nZeile 2\n";
+
+  assert.equal(shouldReplaceEditorText(body, body, body), false,
+    "Refresh mit gleichem Inhalt lässt Cursor und Scrollposition stehen");
+  assert.equal(shouldReplaceEditorText("ungespeichert\n", body, body), false,
+    "eine ungespeicherte Eingabe wird nie überschrieben");
+  assert.equal(shouldReplaceEditorText(body, body, "fremd geändert\n"), true,
+    "ein wirklich anderer Text wird übernommen");
+  assert.equal(shouldReplaceEditorText(body, body, body.replace(/\n$/, "")), false,
+    "nur abschließender Leerraum zählt nicht als Änderung");
+});
+
 test("Zeit und Weckzeilen auf Deutsch", () => {
   const now = 10 * 60 * 60 * 1000;
   assert.equal(relativeTime(now - 30000, now), "gerade eben");
