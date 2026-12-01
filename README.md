@@ -9,7 +9,7 @@ eine gefilterte Agentenliste.
 | Mod | Was er zeigt |
 |---|---|
 | `fabric` | Das Fabric-Fenster: Posteingang, Board, Tickets, Statistik, Fabrics/Teams/Repos, Workflows, Pipelines, Prompts, Vorlagen, Einstellungen. Dazu die Panels `tickets` und `timeline`. |
-| `fabric-sidebar` | Fabrics und Agenten in der Seitenleiste, inklusive Posteingang-Zähler und Orchestrator-Start. |
+| `fabric-sidebar` | Fabrics und Agenten in der Seitenleiste, inklusive Posteingang-Zähler, Orchestrator-Start und der internen Subagenten-Bäume unter ihrer Sitzung. |
 | `fabric-toast` | Benachrichtigungen aus Fabric mit „Öffnen“-Knopf. |
 | `agents-filtered` | Die normale Agentenliste ohne die Karten, die bereits die Fabric-Seitenleiste zeigt. |
 

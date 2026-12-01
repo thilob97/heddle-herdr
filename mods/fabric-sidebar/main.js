@@ -9,6 +9,7 @@ import {
   setShared, settings, shared, spaces, terminals, theme, window,
 } from "herdr";
 import * as model from "./model.js";
+import * as subs from "./subagents.js";
 import { createReader, databaseIn } from "./db.js";
 import { defaultHeddleBinary, defaultHeddleHome, heddleBinFromEnv, resolveHeddle } from "./heddle.js";
 
@@ -233,7 +234,9 @@ function fabricHeader(t, fabric, { tint, collapsed, active, onToggle }) {
 
 // Eine Fabric als getönte Gruppe: Kopf, darunter (aufgeklappt) die
 // Orchestratoren mit ihren Agenten an einer Baumlinie.
-function fabricGroup(t, section, { scope, collapsed, first, onToggle, teams = [], starting = null, onStart }) {
+function fabricGroup(t, section, {
+  scope, collapsed, first, onToggle, teams = [], starting = null, onStart, subagentFor = null,
+}) {
   const tint = fabricTint(t, model.fabricTintIndex(section.name));
   const active = scope === section.name;
   const body = [];
@@ -248,7 +251,9 @@ function fabricGroup(t, section, { scope, collapsed, first, onToggle, teams = []
     if (!group.orchestrator) body.push(stopped(group.name));
     for (const row of group.rows) {
       const depth = row.depth + (group.orchestrator ? 0 : 1);
-      body.push(rowView(t, row, { depth, team: group.name, tint }));
+      const tree = subagentFor ? subagentFor(row, depth) : null;
+      body.push(rowView(t, row, { depth, team: group.name, tint, subagents: tree }));
+      if (tree?.element) body.push(tree.element);
     }
   }
   return v_flex()
@@ -414,9 +419,78 @@ function metaLine(t, row) {
     .when(Boolean(row.costText), (el) => el.child(div().text_color(t.dim).child(row.costText)));
 }
 
+// --- Subagenten im Baum -------------------------------------------------------
+// Statusfleck, Name und Alter je Knoten; fertige/unklare sind nach zehn
+// Minuten zu einer Zeile „N erledigt“ zusammengefasst (subagents.js).
+
+function subagentStatusColor(t, status) {
+  if (status === "running") return t.working;
+  if (status === "done") return t.done;
+  if (status === "failed") return t.blocked;
+  return t.unknown ?? t.dim;
+}
+
+function subagentTip(item) {
+  const head = [item.name, item.statusWord, item.age].filter(Boolean).join(" · ");
+  return item.summary ? `${head} — ${item.summary}` : head;
+}
+
+function subagentRow(t, item, baseDepth, { onToggle }) {
+  const depth = baseDepth + item.depth;
+  if (item.kind === "settled") {
+    return h_flex()
+      .id(`fabric-sub-settled-${item.id}`)
+      .flex_none()
+      .w_full()
+      .pl(SPACE.xs + depth * SPACE.m + SIZE.iconSmall + SPACE.s + SIZE.bullet + SPACE.s)
+      .pr(SPACE.xs)
+      .py(1)
+      .gap(SPACE.xs)
+      .items_center()
+      .tooltip(item.tooltip)
+      .child(div().text_size(FONT.xs).text_color(t.dim).child(item.label));
+  }
+  return h_flex()
+    .id(`fabric-sub-${item.id}`)
+    .flex_none()
+    .w_full()
+    .pl(SPACE.xs + depth * SPACE.m)
+    .pr(SPACE.xs)
+    .py(2)
+    .gap(SPACE.xs)
+    .items_center()
+    .rounded(RADIUS.s)
+    .tooltip(subagentTip(item))
+    .child(div()
+      .flex_none()
+      .size(SIZE.iconSmall)
+      .flex()
+      .items_center()
+      .justify_center()
+      .text_color(t.dim)
+      .when(item.hasChildren, (el) => el
+        .cursor_pointer()
+        .hover((style) => style.text_color(t.foreground))
+        .tooltip(item.collapsed ? "Subagenten aufklappen" : "Subagenten einklappen")
+        .on_click((_event, cx) => { cx.stop_propagation(); onToggle(item.id); })
+        .child(svg(`mods/workspace-chrome/${item.collapsed ? "chevron-right" : "chevron-down"}.svg`)
+          .size(9)
+          .flex_none())))
+    .child(div().flex_none().size(6).rounded(3).bg(subagentStatusColor(t, item.status)))
+    .child(div()
+      .flex_1()
+      .min_w(0)
+      .truncate()
+      .text_size(FONT.xs)
+      .text_color(item.status === "unknown" ? t.dim : t.foreground)
+      .child(item.name))
+    .when(Boolean(item.age), (el) => el.child(
+      div().flex_none().text_size(FONT.xs).text_color(t.dim).child(item.age)));
+}
+
 // Zeile einer Sitzung in der Fabric-Gruppe. Orchestratoren tragen ihr
 // Sprite und den Teamnamen, Agenten hängen eine Stufe tiefer (`depth`).
-function rowView(t, row, { depth = 0, team = "", tint = t.accent } = {}) {
+function rowView(t, row, { depth = 0, team = "", tint = t.accent, subagents = null } = {}) {
   const status = statusColor(t, row.status);
   return h_flex()
     .id(`fabric-side-${row.address}`)
@@ -444,7 +518,25 @@ function rowView(t, row, { depth = 0, team = "", tint = t.accent } = {}) {
             .child(row.orchestrator ? (team || "Orchestrator") : row.title))
           .when(Boolean(row.ticket), (el) => el.child(ticketChip(t, row.ticket))))
         .child(metaLine(t, row.orchestrator ? { ...row, role: "Orchestrator" } : row)),
-    );
+    )
+    .when(Boolean(subagents) && subagents.count > 0, (el) => el.child(
+      h_flex()
+        .id(`fabric-side-subs-${row.address}`)
+        .flex_none()
+        .px(SPACE.xs)
+        .py(1)
+        .gap(2)
+        .items_center()
+        .rounded(RADIUS.s)
+        .text_color(t.dim)
+        .cursor_pointer()
+        .hover((style) => style.bg(tint + ALPHA.soft).text_color(tint))
+        .tooltip(`${subagents.count} Subagent${subagents.count === 1 ? "" : "en"} · Klick ${subagents.open ? "klappt ein" : "klappt auf"}`)
+        .on_click((_event, cx) => { cx.stop_propagation(); subagents.toggle(); })
+        .child(svg(`mods/workspace-chrome/${subagents.open ? "chevron-down" : "chevron-right"}.svg`)
+          .size(9)
+          .flex_none())
+        .child(div().text_size(FONT.xs).child(String(subagents.count)))));
 }
 
 // Andere Mods (agents-filtered) bekommen die Kartenadressen nur über den
@@ -528,12 +620,19 @@ export default class FabricSidebar extends View {
     this.heddle = defaultHeddleBinary(home());
     this.heddleHome = defaultHeddleHome(home());
     this.pathsResolved = false;
+    // Subagenten-Bäume aus `heddle subagents --json`; leer, wenn keine Sitzung
+    // lebt oder die CLI den Befehl noch nicht kennt.
+    this.subagents = [];
+    this.subagentsAt = 0;
+    this.subagentsRetryAt = 0;
+    this.subagentsLoading = false;
     if (checking()) return;
 
     const reload = async (cx) => {
       await this.resolvePaths();
       const changed = await this.load();
-      if (changed && !this.closed) cx.notify();
+      const subagentsChanged = await this.loadSubagents();
+      if ((changed || subagentsChanged) && !this.closed) cx.notify();
     };
     cx.spawn((cx) => reload(cx));
     // Fünf-Sekunden-Rückfall: prüft nur `meta.rev` und liest erst bei Änderung.
@@ -640,6 +739,52 @@ export default class FabricSidebar extends View {
     }
   }
 
+  /**
+   * `heddle subagents --json` im Fünf-Sekunden-Takt, aber nur solange
+   * mindestens eine Fabric-Sitzung lebt. Fehler bleiben still: eine ältere CLI
+   * ohne den Befehl zeigt einfach keine Bäume, und eine Minute Ruhe verhindert
+   * einen Prozessstart im Sekundentakt.
+   */
+  async loadSubagents() {
+    if (this.closed) return false;
+    if (!subs.hasFabricSessions(terminals())) {
+      const had = this.subagents.length > 0;
+      this.subagents = [];
+      this.subagentsAt = 0;
+      return had;
+    }
+    if (this.subagentsLoading) return false;
+    const now = Date.now();
+    if (now < this.subagentsRetryAt) return false;
+    if (this.subagentsAt && now - this.subagentsAt < 3000) return false;
+    this.subagentsLoading = true;
+    try {
+      const result = await exec(this.heddle, ["subagents", "--json"], {
+        cwd: appHome(),
+        timeout: 4000,
+      });
+      if (Number(result?.code ?? 1) !== 0) {
+        this.subagentsRetryAt = now + 60000;
+        const had = this.subagents.length > 0;
+        this.subagents = [];
+        return had;
+      }
+      const entries = subs.parseSubagents(result?.stdout);
+      const before = JSON.stringify(this.subagents);
+      this.subagents = entries;
+      this.subagentsAt = Date.now();
+      this.subagentsRetryAt = 0;
+      return before !== JSON.stringify(entries);
+    } catch {
+      this.subagentsRetryAt = now + 60000;
+      const had = this.subagents.length > 0;
+      this.subagents = [];
+      return had;
+    } finally {
+      this.subagentsLoading = false;
+    }
+  }
+
   // `run` und `ticket` springen nur in die Fabric-Oberfläche; `resume` und
   // `ack` räumen serverseitig auf und laden den Index neu, damit der Banner
   // ohne den 5-s-Takt verschwindet. Fehler landen still im loadError.
@@ -732,6 +877,34 @@ export default class FabricSidebar extends View {
     const scope = String(shared("fabric.scope") ?? "");
     const collapsed = model.collapsedNames(shared(model.COLLAPSED_KEY));
     const list = model.fabricList(this.index ?? {}, rows);
+    const subagentCollapsed = subs.subagentCollapsed(shared(subs.SUBAGENT_COLLAPSED_KEY));
+    const toggleSubagent = (id) => setShared(
+      subs.SUBAGENT_COLLAPSED_KEY,
+      subs.toggleSubagentCollapsed(shared(subs.SUBAGENT_COLLAPSED_KEY), id),
+    );
+    const subagentFor = (row, depth) => {
+      const entry = subs.subagentEntryFor(this.subagents, { session: row.name, address: row.address });
+      if (!entry || entry.subagents.length === 0) return null;
+      const sessionKey = `s:${entry.session}`;
+      const open = !subagentCollapsed.includes(sessionKey);
+      const treeRows = open
+        ? subs.subagentTreeRows(entry.subagents, {
+          collapsed: subagentCollapsed,
+          idPrefix: `${entry.session}/`,
+        })
+        : [];
+      return {
+        count: subs.countSubagents(entry.subagents),
+        open,
+        toggle: () => toggleSubagent(sessionKey),
+        element: treeRows.length
+          ? v_flex()
+            .flex_none()
+            .w_full()
+            .children(treeRows.map((item) => subagentRow(t, item, depth + 1, { onToggle: toggleSubagent })))
+          : null,
+      };
+    };
     model.fabricSections(groups, this.index?.teams ?? [], list).forEach((section, index) => {
       sections.push(fabricGroup(t, section, {
         teams: (this.index?.teams ?? [])
@@ -739,6 +912,7 @@ export default class FabricSidebar extends View {
           .map((team) => team.name),
         starting: this.starting,
         onStart: (name, cx) => cx.spawn(async () => { await this.startOrchestrator(name, cx); }),
+        subagentFor,
         scope,
         collapsed: collapsed.includes(section.name),
         first: index === 0 && free.cards.length === 0,

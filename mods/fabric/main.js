@@ -11,6 +11,7 @@ import {
 import * as ui from "./ui.js";
 import * as model from "./model.js";
 import { createReader, databaseIn, logText } from "./db.js";
+import * as subs from "./subagents.js";
 import { defaultHeddleBinary, defaultHeddleHome, heddleBinFromEnv, resolveHeddle } from "./heddle.js";
 import { renderBoard } from "./views/board.js";
 import { renderTicket } from "./views/ticket.js";
@@ -144,6 +145,12 @@ export default class Fabric extends View {
     this.changesAt = 0;
     this.changesLoading = false;
     this.changesOpen = false;
+    // Subagenten-Bäume aus `heddle subagents --json`; leer, wenn keine Sitzung
+    // lebt oder die CLI den Befehl noch nicht kennt.
+    this.subagents = [];
+    this.subagentsAt = 0;
+    this.subagentsRetryAt = 0;
+    this.subagentsLoading = false;
     this.changesSeenHead = "";
     this.changesFile = null;
     this.changesDiff = "";
@@ -728,10 +735,55 @@ export default class Fabric extends View {
         this.pending = false;
         changed = (await this.readOnce()) || changed;
       } while (this.pending && !this.closed);
+      changed = (await this.refreshSubagents()) || changed;
       this.checkContextPreview(_cx);
     } finally {
       this.refreshing = false;
       if (changed) this.notifyNow();
+    }
+  }
+
+  /**
+   * `heddle subagents --json` für die Ticket-Sessions, höchstens alle vier
+   * Sekunden und nur solange eine Fabric-Sitzung lebt. Eine ältere CLI ohne
+   * den Befehl zeigt keine Bäume und bekommt eine Minute Ruhe; Fehler bleiben
+   * still. Der Dienst pollt nicht, nur das Fenster mit offenem Ticket.
+   */
+  async refreshSubagents() {
+    if (this.closed) return false;
+    if (!this.isApp || this.currentRoute().page !== "ticket") return false;
+    if (!subs.hasFabricSessions(terminals())) {
+      const had = this.subagents.length > 0;
+      this.subagents = [];
+      this.subagentsAt = 0;
+      return had;
+    }
+    if (this.subagentsLoading) return false;
+    const now = Date.now();
+    if (now < this.subagentsRetryAt) return false;
+    if (this.subagentsAt && now - this.subagentsAt < 4000) return false;
+    this.subagentsLoading = true;
+    try {
+      const result = await this.execHeddle(["subagents", "--json"], { timeout: 4000 });
+      if (Number(result?.code ?? 1) !== 0) {
+        this.subagentsRetryAt = now + 60000;
+        const had = this.subagents.length > 0;
+        this.subagents = [];
+        return had;
+      }
+      const entries = subs.parseSubagents(result?.stdout);
+      const before = JSON.stringify(this.subagents);
+      this.subagents = entries;
+      this.subagentsAt = Date.now();
+      this.subagentsRetryAt = 0;
+      return before !== JSON.stringify(entries);
+    } catch {
+      this.subagentsRetryAt = now + 60000;
+      const had = this.subagents.length > 0;
+      this.subagents = [];
+      return had;
+    } finally {
+      this.subagentsLoading = false;
     }
   }
 

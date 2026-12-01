@@ -1,9 +1,10 @@
 // Ticket-Detail: links Titel, Beschreibung und Verlauf, rechts alle Eigenschaften.
 
-import { div } from "gpui-kit";
+import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
-import { agents, appHome, run, terminals } from "herdr";
+import { agents, appHome, run, setShared, shared, terminals } from "herdr";
 import * as model from "../model.js";
+import * as subs from "../subagents.js";
 import * as ui from "../ui.js";
 
 const T = ui.FONT;
@@ -781,9 +782,114 @@ function sessionCost(ticket, session, raw) {
   return rows.find((row) => row.agent === (session.agent || null) && row.started_at === raw.started_at) ?? null;
 }
 
+// --- Interne Subagenten ------------------------------------------------------
+// Dieselbe Regel wie in der Seitenleiste (`subagents.js`): laufende zuerst,
+// fertige/unklare nach zehn Minuten als „N erledigt“, Einklappen über den
+// geteilten Zustand.
+
+function subagentTip(item) {
+  const head = [item.name, item.statusWord, item.age].filter(Boolean).join(" · ");
+  return item.summary ? `${head} — ${item.summary}` : head;
+}
+
+function subagentDotColor(t, status) {
+  if (status === "running") return t.working;
+  if (status === "done") return t.done;
+  if (status === "failed") return t.blocked;
+  return t.unknown ?? t.dim;
+}
+
+function subagentNodeRow(t, item, toggle) {
+  if (item.kind === "settled") {
+    return h_flex()
+      .id(`fabric-ticket-sub-settled-${item.id}`)
+      .w_full()
+      .pl(S.m * (item.depth + 1) + 24)
+      .py(1)
+      .items_center()
+      .tooltip(item.tooltip)
+      .child(div().text_size(T.xs).text_color(t.dim).child(item.label));
+  }
+  return h_flex()
+    .id(`fabric-ticket-sub-${item.id}`)
+    .w_full()
+    .gap(S.xs)
+    .items_center()
+    .pl(S.m * (item.depth + 1))
+    .py(1)
+    .tooltip(subagentTip(item))
+    .child(div()
+      .flex_none()
+      .size(10)
+      .flex()
+      .items_center()
+      .justify_center()
+      .text_color(t.dim)
+      .when(item.hasChildren, (el) => el
+        .cursor_pointer()
+        .hover((style) => style.text_color(t.foreground))
+        .tooltip(item.collapsed ? "Subagenten aufklappen" : "Subagenten einklappen")
+        .on_click((_event, cx) => { cx.stop_propagation(); toggle(item.id); })
+        .child(svg(`mods/workspace-chrome/${item.collapsed ? "chevron-right" : "chevron-down"}.svg`)
+          .size(9)
+          .flex_none())))
+    .child(div().flex_none().size(6).rounded(3).bg(subagentDotColor(t, item.status)))
+    .child(div()
+      .flex_1()
+      .min_w(0)
+      .truncate()
+      .text_size(T.xs)
+      .text_color(item.status === "unknown" ? t.dim : t.foreground)
+      .child(item.name))
+    .when(Boolean(item.age), (el) => el.child(
+      div().flex_none().text_size(T.xs).text_color(t.dim).child(item.age)));
+}
+
+function subagentTree(cx, t, entry) {
+  const collapsed = subs.subagentCollapsed(shared(subs.SUBAGENT_COLLAPSED_KEY));
+  const sessionKey = `s:${entry.session}`;
+  const open = !collapsed.includes(sessionKey);
+  const count = subs.countSubagents(entry.subagents);
+  const rows = open
+    ? subs.subagentTreeRows(entry.subagents, { collapsed, idPrefix: `${entry.session}/` })
+    : [];
+  const toggle = (id) => {
+    setShared(
+      subs.SUBAGENT_COLLAPSED_KEY,
+      subs.toggleSubagentCollapsed(shared(subs.SUBAGENT_COLLAPSED_KEY), id),
+    );
+    cx.notify();
+  };
+  return v_flex()
+    .w_full()
+    .gap(1)
+    .child(h_flex()
+      .id(`fabric-ticket-subs-${entry.session}`)
+      .w_full()
+      .gap(S.xs)
+      .items_center()
+      .rounded(ui.RADIUS.s)
+      .cursor_pointer()
+      .hover((style) => style.bg(t.hover))
+      .tooltip(`${count} Subagent${count === 1 ? "" : "en"} unter ${entry.agent || entry.session} · Klick ${open ? "klappt ein" : "klappt auf"}`)
+      .on_click((_event, eventCx) => { eventCx.stop_propagation(); toggle(sessionKey); })
+      .child(div().flex_none().text_color(t.dim)
+        .child(svg(`mods/workspace-chrome/${open ? "chevron-down" : "chevron-right"}.svg`)
+          .size(10)
+          .flex_none()))
+      .child(div().text_size(T.xs).text_color(t.dim)
+        .child(`${count} Subagent${count === 1 ? "" : "en"} · ${entry.agent || entry.session}`)))
+    .when(open && rows.length > 0, (el) => el.child(
+      v_flex()
+        .w_full()
+        .gap(1)
+        .children(rows.map((item) => subagentNodeRow(t, item, toggle)))));
+}
+
 function sessionsField(app, cx, t, ticket) {
   const sources = (ticket.sessions ?? []).filter(Boolean);
   const chips = model.sessionChips(ticket.sessions, terminals(), agents(), ticket.id);
+  const trees = subs.subagentsForTicket(app.subagents ?? [], ticket.id);
   return ui.field(t, "Sessions", v_flex().w_full().gap(S.s)
     .when(chips.length === 0, (el) => el.child(div().text_size(T.xs).text_color(t.dim).child("Keine Session")))
     .when(chips.length > 0, (el) => el.child(h_flex().w_full().gap(S.xs).flex_wrap()
@@ -799,6 +905,11 @@ function sessionsField(app, cx, t, ticket) {
             onClick: session.ended ? null : (cx) => run("terminal.peek", { terminal: session.terminal }),
           });
       }))))
+    .when(trees.length > 0, (el) => el.child(
+      v_flex()
+        .w_full()
+        .gap(S.xs)
+        .children(trees.map((entry) => subagentTree(cx, t, entry)))))
     .child(ui.button(t, {
       id: "fabric-wake-open",
       label: "Wecken…",
