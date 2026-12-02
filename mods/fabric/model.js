@@ -3496,6 +3496,47 @@ export function autopilotActions(lamp, alarm = null) {
   };
 }
 
+/**
+ * Arbeitsordner für `heddle autopilot start`.
+ *
+ * `heddle` verlangt ein Git-Repo im Arbeitsordner und nimmt dessen Haupt-
+ * Checkout als Rückfall für die main-Prüfung im Autopilot. `appHome()` ist
+ * seit dem Umzug der Mods kein Team-Repo mehr (es kann sogar ganz ohne `.git`
+ * sein) und taugt dafür nicht. Deshalb: das Repo des fokussierten Terminals,
+ * wenn es zu einem Team gehört, sonst das erste Repo der Teams der gewählten
+ * Fabric, sonst das erste Team-Repo überhaupt; ohne Teams bleibt `appHome`.
+ */
+export function autopilotCwd({ teams = [], fabric = "", focusedCwd = "", appHome = "" } = {}) {
+  const rows = (Array.isArray(teams) ? teams : []).filter((team) => team?.name);
+  const reposOf = (team) => (Array.isArray(team.repos) ? team.repos : [])
+    .filter((repo) => typeof repo === "string" && repo.trim() !== "");
+
+  // Das fokussierte Terminal gewinnt, wenn es in einem Team-Repo oder dessen
+  // Ticket-Worktree liegt; der Treffer nennt den Haupt-Checkout.
+  const focused = repoForPath(rows, focusedCwd);
+  if (focused) return focused.repo;
+
+  for (const list of [scopeTeams(rows, fabric), rows]) {
+    for (const team of list) {
+      const repo = reposOf(team)[0];
+      if (repo) return repo;
+    }
+  }
+  return String(appHome ?? "");
+}
+
+/** Pfad mit `~` statt des Benutzerordners; für kurze Zeilen im Popover. */
+export function shortPath(path, home = "") {
+  const value = String(path ?? "").trim();
+  const prefix = String(home ?? "").trim().replace(/[\\/]+$/, "");
+  if (!value || !prefix) return value;
+  if (value === prefix) return "~";
+  if (value.startsWith(prefix + "/") || value.startsWith(prefix + "\\")) {
+    return "~" + value.slice(prefix.length);
+  }
+  return value;
+}
+
 // ---------- Pipelines ----------
 
 export const PIPELINE_STATE_WORDS = {
@@ -3841,34 +3882,42 @@ export function repoAddPlan(form = {}) {
   };
 }
 
+/** Team und Repo zu einem Pfad: das Repo, in dem der Pfad liegt (längster
+ *  Treffer gewinnt), sonst das Team-Repo gleichen Namens für Ticket-Worktrees
+ *  unter `~/.herdr/worktrees/<Repo-Name>/<Branch>`. `repo` ist der Pfad aus
+ *  dem Roster (der Haupt-Checkout), nie der Worktree. */
+export function repoForPath(teams, path) {
+  const target = String(path ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+  if (!target) return null;
+  let best = null;
+  for (const team of teams ?? []) {
+    for (const raw of team?.repos ?? []) {
+      const repo = String(raw ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+      if (!repo) continue;
+      if (target !== repo && !target.startsWith(`${repo}/`)) continue;
+      if (!best || repo.length > String(best.repo).replace(/\/+$/, "").length) {
+        best = { team, repo: raw };
+      }
+    }
+  }
+  if (best) return best;
+  const match = /\/\.herdr\/worktrees\/([^/]+)(\/|$)/.exec(target);
+  if (!match) return null;
+  for (const team of teams ?? []) {
+    for (const raw of team?.repos ?? []) {
+      const name = String(raw ?? "").replace(/\\/g, "/").replace(/\/+$/, "").split("/").pop();
+      if (name === match[1]) return { team, repo: raw };
+    }
+  }
+  return null;
+}
+
 /** Fabric zu einem Pfad: das Team, in dessen Repo der Pfad liegt (längster
  *  Treffer gewinnt), liefert seine Fabric; sonst "". Für das Tickets-Panel,
  *  das sich nach dem fokussierten Terminal bzw. Space richtet. */
 export function fabricForPath(teams, path) {
-  const target = String(path ?? "").replace(/\/+$/, "");
-  if (!target) return "";
-  let best = { length: -1, fabric: "" };
-  for (const team of teams ?? []) {
-    for (const raw of team?.repos ?? []) {
-      const repo = String(raw ?? "").replace(/\/+$/, "");
-      if (!repo) continue;
-      if ((target === repo || target.startsWith(`${repo}/`)) && repo.length > best.length) {
-        best = { length: repo.length, fabric: String(team.fabric || "standard") };
-      }
-    }
-  }
-  if (best.fabric) return best.fabric;
-  // Ticket-Worktrees liegen unter ~/.herdr/worktrees/<Repo-Name>/<Branch>:
-  // über den Ordnernamen zum Team-Repo gleichen Namens.
-  const match = /\/\.herdr\/worktrees\/([^/]+)(\/|$)/.exec(target);
-  if (!match) return "";
-  for (const team of teams ?? []) {
-    for (const raw of team?.repos ?? []) {
-      const name = String(raw ?? "").replace(/\/+$/, "").split("/").pop();
-      if (name === match[1]) return String(team.fabric || "standard");
-    }
-  }
-  return "";
+  const hit = repoForPath(teams, path);
+  return hit ? teamFabric(hit.team) : "";
 }
 
 /** Fabric-Filter des Tickets-Panels: ein gesetzter globaler Filter gewinnt,

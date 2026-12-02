@@ -3476,3 +3476,52 @@ test("Tickets-Panel: Fabric aus dem fokussierten Pfad, globaler Filter gewinnt",
   assert.equal(panelFabricScope({ global: "doku", auto: "arbeit" }), "doku");
   assert.equal(panelFabricScope({ global: "", auto: "arbeit", override: "all" }), "");
 });
+
+test("Autopilot-Arbeitsordner: Team-Repo statt appHome", async () => {
+  const { autopilotCwd, repoForPath } = await import("../model.js");
+  const teams = [
+    { name: "web", fabric: "arbeit", repos: ["/r/web/"] },
+    { name: "web-docs", fabric: "doku", repos: ["/r/web/docs"] },
+    { name: "alt", repos: ["/r/alt"] },
+    { name: "ohne", repos: [] },
+  ];
+  const appHome = "/Users/x/.config/herdr-app";
+
+  // Der Fokus in einem Team-Repo gewinnt, verschachtelt das genaueste.
+  assert.equal(autopilotCwd({ teams, focusedCwd: "/r/web/src", appHome }), "/r/web/");
+  assert.equal(autopilotCwd({ teams, focusedCwd: "/r/web/docs/a", appHome }), "/r/web/docs");
+  // Ein Ticket-Worktree nennt den Haupt-Checkout, nicht den Worktree.
+  assert.equal(
+    autopilotCwd({ teams, focusedCwd: "/Users/x/.herdr/worktrees/web/heddle-T-1-foo", appHome }),
+    "/r/web/",
+  );
+  // Kein Präfix-Fehltreffer: /r/webshop liegt nicht in /r/web.
+  assert.equal(autopilotCwd({ teams, focusedCwd: "/r/webshop", appHome }), "/r/web/");
+
+  // Außerhalb der Repos: Team der gewählten Fabric, sonst das erste Team.
+  assert.equal(autopilotCwd({ teams, fabric: "doku", focusedCwd: "/tmp", appHome }), "/r/web/docs");
+  assert.equal(autopilotCwd({ teams, fabric: "gibtsnicht", focusedCwd: "", appHome }), "/r/web/");
+  assert.equal(autopilotCwd({ teams, focusedCwd: "/tmp", appHome }), "/r/web/");
+
+  // Teams ohne Repos werden übersprungen; ohne Teams bleibt appHome.
+  assert.equal(
+    autopilotCwd({ teams: [{ name: "ohne", repos: [] }, { name: "zwei", repos: ["/r/zwei"] }], appHome }),
+    "/r/zwei",
+  );
+  assert.equal(autopilotCwd({ teams: [], focusedCwd: "/r/web", appHome }), appHome);
+  assert.equal(autopilotCwd(), "");
+
+  assert.deepEqual(repoForPath(teams, "/r/web/docs/"), { team: teams[1], repo: "/r/web/docs" });
+  assert.equal(repoForPath(teams, "/r/weg"), null);
+  assert.equal(repoForPath(teams, null), null);
+});
+
+test("Pfad mit ~ für Popover-Zeilen", async () => {
+  const { shortPath } = await import("../model.js");
+  assert.equal(shortPath("/Users/x/Developer/web", "/Users/x"), "~/Developer/web");
+  assert.equal(shortPath("/Users/x", "/Users/x/"), "~");
+  assert.equal(shortPath("/Users/xy/web", "/Users/x"), "/Users/xy/web");
+  assert.equal(shortPath("C:\\Users\\x\\web", "C:\\Users\\x"), "~\\web");
+  assert.equal(shortPath("/a", ""), "/a");
+  assert.equal(shortPath("", "/h"), "");
+});

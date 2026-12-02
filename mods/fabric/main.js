@@ -111,6 +111,9 @@ export default class Fabric extends View {
     this.autopilotSource = null;
     this.autopilotText = null;
     this.autopilotLogText = null;
+    // Letzter Fehler eines Autopilot-Befehls; bleibt im Popover stehen, damit
+    // die Meldung von `heddle` nicht nur im kurzlebigen Toast auftaucht.
+    this.autopilotError = null;
     this.closed = false;
     this.watch = null;
     this.refreshing = false;
@@ -5486,8 +5489,10 @@ export default class Fabric extends View {
         .truncate()
         .child(compact || current.state === "alarm" ? short : current.text));
 
-    const panel = this.autopilotPanel(t, popupId);
     const open = this.autopilotOpen && this.autopilotSource === popupId;
+    // Nur offen bauen: das Popover liest den fokussierten Ordner und den Log,
+    // das muss nicht bei jedem Neuzeichnen des Kopfes passieren.
+    const panel = open ? this.autopilotPanel(t, popupId) : null;
     return Popup.new(popupId, trigger).anchor(anchor).when(open, (el) => el.content(panel));
   }
 
@@ -5495,6 +5500,8 @@ export default class Fabric extends View {
     const info = model.autopilotPopover(this.autopilotText, this.autopilotLogText, Date.now());
     const lamp = model.autopilotLamp(this.autopilotText, Date.now(), this.index?.alarm);
     const actions = model.autopilotActions(lamp, this.index?.alarm);
+    const target = this.autopilotTarget();
+    const error = this.autopilotError;
 
     return ui.popoverPanel(t, [
       v_flex().w_full().px(ui.SPACE.m).pt(ui.SPACE.m).pb(ui.SPACE.s).gap(ui.SPACE.xs)
@@ -5514,13 +5521,29 @@ export default class Fabric extends View {
         .when(Boolean(info.endLabel), (el) => el.child(div()
           .text_size(ui.FONT.xs)
           .text_color(t.dim)
-          .child(info.endLabel))),
+          .child(info.endLabel)))
+        // Die Meldung von `heddle` bleibt hier stehen (der Toast kürzt sie).
+        .when(Boolean(error?.text), (el) => el.child(div()
+          .id(`${popupId}-error`)
+          .text_size(ui.FONT.xs)
+          .text_color(error.level === "warn" ? t.working : t.blocked)
+          .whitespace_normal()
+          .child(error.text)))
+        .when(actions.start, (el) => el.child(div()
+          .id(`${popupId}-target`)
+          .text_size(ui.FONT.xs)
+          .text_color(t.dim)
+          .whitespace_normal()
+          .tooltip(target)
+          .child(`Startet in ${model.shortPath(target, home())}`))),
       v_flex().w_full().when(actions.start, (row) => row.child(
         h_flex().w_full().px(ui.SPACE.m).pb(ui.SPACE.xs).gap(ui.SPACE.xs).items_center()
           .child(ui.button(t, {
             id: `${popupId}-start-0800`,
             label: "bis morgen 08:00",
             small: true,
+            disabled: Boolean(this.busy),
+            reason: "Ein anderer Befehl läuft noch.",
             tooltip: "Autopilot bis morgen 08:00 starten",
             onClick: (cx) => cx.spawn(async (cx) => { await this.startAutopilot("08:00", cx); }),
           }))
@@ -5528,6 +5551,8 @@ export default class Fabric extends View {
             id: `${popupId}-start-2359`,
             label: "bis heute 23:59",
             small: true,
+            disabled: Boolean(this.busy),
+            reason: "Ein anderer Befehl läuft noch.",
             tooltip: "Autopilot bis heute 23:59 starten",
             onClick: (cx) => cx.spawn(async (cx) => { await this.startAutopilot("23:59", cx); }),
           }))
@@ -5535,6 +5560,8 @@ export default class Fabric extends View {
             id: `${popupId}-start-done`,
             label: "bis alles fertig",
             small: true,
+            disabled: Boolean(this.busy),
+            reason: "Ein anderer Befehl läuft noch.",
             tooltip: "Autopilot bis alles fertig starten",
             onClick: (cx) => cx.spawn(async (cx) => { await this.startAutopilot("done", cx); }),
           })))),
@@ -5544,6 +5571,8 @@ export default class Fabric extends View {
           label: "Pause aufheben",
           icon: "undo",
           small: true,
+          disabled: Boolean(this.busy),
+          reason: "Ein anderer Befehl läuft noch.",
           tooltip: "Autopilot fortsetzen",
           onClick: (cx) => cx.spawn(async (cx) => { await this.resumeAutopilot(cx); }),
         })))
@@ -5553,6 +5582,8 @@ export default class Fabric extends View {
           icon: "stop",
           small: true,
           danger: true,
+          disabled: Boolean(this.busy),
+          reason: "Ein anderer Befehl läuft noch.",
           tooltip: "Autopilot stoppen",
           onClick: (cx) => cx.spawn(async (cx) => { await this.stopAutopilot(cx); }),
         }))),
@@ -5579,43 +5610,66 @@ export default class Fabric extends View {
     ], 380, 420);
   }
 
-  async startAutopilot(until, cx) {
-    const result = await this.action(`autopilot-start-${until}`, ["autopilot", "start", "--until", until], {
-      success: until === "done" ? "Autopilot startet bis alles fertig." : `Autopilot startet bis ${until}.`,
-      cwd: appHome(),
+  /** Repo, in dem `heddle autopilot` laufen soll: ein Team-Repo statt appHome. */
+  autopilotTarget() {
+    return model.autopilotCwd({
+      teams: this.index?.teams,
+      fabric: this.fabricScope,
+      focusedCwd: focused()?.cwd,
+      appHome: appHome(),
+    });
+  }
+
+  /**
+   * Ein Autopilot-Befehl. `heddle` verlangt einen Git-Checkout als
+   * Arbeitsordner; ein Fehler bleibt im Popover stehen (der Toast allein wird
+   * gekürzt und ist schnell weg), und ein laufender anderer Befehl wird
+   * angesagt statt still nichts zu tun.
+   */
+  async autopilotAction(key, args, success, cx) {
+    this.autopilotError = null;
+    this.notifyNow();
+    const result = await this.action(key, args, {
+      success,
+      cwd: this.autopilotTarget(),
       after: async () => {
         this.autopilotOpen = false;
         await this.refresh(cx);
       },
     });
-    if (result.ok) this.autopilotOpen = false;
+    if (result.ok) {
+      this.autopilotOpen = false;
+    } else {
+      const error = this.errorFor(key);
+      this.autopilotError = result.busy
+        ? { text: "Ein anderer Befehl läuft noch – bitte kurz warten.", level: "warn" }
+        : {
+          text: error?.text ?? "heddle hat den Autopilot-Befehl nicht ausgeführt.",
+          level: error?.level === "warn" ? "warn" : "error",
+        };
+    }
     this.notifyNow();
+  }
+
+  async startAutopilot(until, cx) {
+    return this.autopilotAction(
+      `autopilot-start-${until}`,
+      ["autopilot", "start", "--until", until],
+      until === "done" ? "Autopilot startet bis alles fertig." : `Autopilot startet bis ${until}.`,
+      cx,
+    );
   }
 
   async resumeAutopilot(cx) {
-    const result = await this.action("autopilot-resume", ["autopilot", "resume"], {
-      success: "Autopilot fortgesetzt.",
-      cwd: appHome(),
-      after: async () => {
-        this.autopilotOpen = false;
-        await this.refresh(cx);
-      },
-    });
-    if (result.ok) this.autopilotOpen = false;
-    this.notifyNow();
+    return this.autopilotAction(
+      "autopilot-resume", ["autopilot", "resume"], "Autopilot fortgesetzt.", cx,
+    );
   }
 
   async stopAutopilot(cx) {
-    const result = await this.action("autopilot-stop", ["autopilot", "stop"], {
-      success: "Autopilot gestoppt.",
-      cwd: appHome(),
-      after: async () => {
-        this.autopilotOpen = false;
-        await this.refresh(cx);
-      },
-    });
-    if (result.ok) this.autopilotOpen = false;
-    this.notifyNow();
+    return this.autopilotAction(
+      "autopilot-stop", ["autopilot", "stop"], "Autopilot gestoppt.", cx,
+    );
   }
 
   /** Kopf-Knopf „Posteingang“: führt zur Posteingang-Seite (kein Popover mehr). */
