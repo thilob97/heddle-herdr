@@ -1,5 +1,7 @@
 # heddle-herdr
 
+<p align="center"><img src="docs/assets/heddle-logo.svg" width="360" alt="heddle: türkiser Pixel-Planet mit Bernstein-Monden"></p>
+
 Die Herdr-Mods für [heddle](https://github.com/thilob97/heddle): Tickets, Board,
 Posteingang, Team und Automatisierung als Fenster, dazu Seitenleiste, Toast und
 eine gefilterte Agentenliste.
