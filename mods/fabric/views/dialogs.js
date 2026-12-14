@@ -154,8 +154,18 @@ function acceptDialog(app, cx, t) {
     ended.length ? `Bereits beendet: ${ended.map((session) => session.name || session.agent).join(", ")}.` : null,
     "Das Ticket steht danach auf Fertig.",
   ].filter(Boolean).join("\n");
+  const criteria = app.modal.criteria ?? { blocked: false, reasons: [] };
+  const reason = app.acceptReason?.value?.().trim() ?? "";
+  const force = app.errorFor("accept-force");
+  const blockedBlock = criteria.blocked
+    ? v_flex().w_full().gap(S.s)
+      .child(ui.notice(t, `Nicht belegt: ${criteria.reasons.join(", ")}.`, "warn"))
+      .child(ui.field(t, "Trotzdem abnehmen, weil …", ui.input(t, app.acceptReason),
+        { hint: "heddle accept --force --reason; steht als accept_forced im Verlauf." }))
+      .when(Boolean(force), (el) => el.child(ui.notice(t, force.text, force.level)))
+    : null;
   return ui.modal(t, {
-    title: `${ticket.id ?? "Ticket"} abnehmen?`,
+    title: criteria.blocked ? `${ticket.id ?? "Ticket"} trotz offener Kriterien abnehmen?` : `${ticket.id ?? "Ticket"} abnehmen?`,
     detail,
     width: ui.SIZE.modal,
     actions: [
@@ -164,22 +174,27 @@ function acceptDialog(app, cx, t) {
         id: "fabric-accept-pr-open",
         label: "Nur PR öffnen",
         icon: "external",
-        disabled: Boolean(app.busy),
+        disabled: Boolean(app.busy) || (criteria.blocked && !reason),
+        reason: criteria.blocked && !reason ? "Grund fehlt" : "",
         tooltip: "Erstellt oder öffnet den PR ohne Merge (heddle accept --pr-only)",
         onClick: (cx) => app.acceptPrOnly(cx),
       }),
       ui.button(t, {
         id: "fabric-accept-confirm",
-        label: "Abnehmen",
+        label: criteria.blocked ? "Trotzdem abnehmen" : "Abnehmen",
         icon: "check",
-        primary: true,
+        primary: !criteria.blocked,
+        danger: criteria.blocked,
         busy: app.busy === "accept",
-        disabled: Boolean(app.busy),
-        tooltip: "Merge und aufräumen (heddle accept)",
+        disabled: Boolean(app.busy) || (criteria.blocked && !reason),
+        reason: criteria.blocked && !reason ? "Grund fehlt" : "",
+        tooltip: criteria.blocked
+          ? "Merge trotz offener Kriterien (heddle accept --force --reason)"
+          : "Merge und aufräumen (heddle accept)",
         onClick: (cx) => app.accept(cx),
       }),
     ],
-  });
+  }, blockedBlock ? [blockedBlock] : []);
 }
 
 function dropDialog(app, cx, t) {
