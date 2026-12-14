@@ -865,7 +865,7 @@ function criteriaField(app, cx, t, ticket) {
     : null;
   return ui.field(t, "Abnahmekriterien", v_flex().w_full().gap(S.s)
     .when(!has, (el) => el.child(div().text_size(T.xs).text_color(t.dim)
-      .child("Noch keine Kriterien. Ein Kriterium verweist auf einen Pipeline-Schritt oder wird manuell bestätigt.")))
+      .child("Noch keine Kriterien. Pflicht vor dem Verteilen: Der Orchestrator legt sie beim Ausformulieren an, je Punkt der Checkliste ein Kriterium.")))
     .when(has && !view && !app.evidenceError, (el) => el.child(div().text_size(T.xs).text_color(t.dim).child("Belege werden geladen …")))
     .when(Boolean(view), (el) => el
       .children(view.rows.map((row) => criterionRow(app, cx, t, row)))
