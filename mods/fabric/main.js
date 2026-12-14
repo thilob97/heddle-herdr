@@ -161,6 +161,26 @@ export default class Fabric extends View {
     this.changesError = null;
     this.changesPending = null;
     this.changesLoadingFile = false;
+    // Abnahmekriterien: Karte aus `heddle criterion list --json`.
+    this.evidence = null;
+    this.evidenceFor = null;
+    this.evidenceError = null;
+    this.evidenceLoading = false;
+    this.criterionStep = "";
+    this.pipelineStepList = [];
+    this.pipelineStepsFor = null;
+    this.confirmOpen = null;
+    this.criterionText = InputState.new({ placeholder: "Neues Abnahmekriterium …" });
+    this.criterionText.on("change", (_event, cx) => cx.notify());
+    this.criterionText.on("submit", (_event, cx) => this.addCriterion(cx));
+    this.track(this.criterionText);
+    this.confirmNote = InputState.new({ placeholder: "Was wurde geprüft?" });
+    this.confirmNote.on("change", (_event, cx) => cx.notify());
+    this.confirmNote.on("submit", (_event, cx) => this.confirmCriterion(this.confirmOpen, cx));
+    this.track(this.confirmNote);
+    this.acceptReason = InputState.new({ placeholder: "Grund für die Abnahme trotz offener Kriterien" });
+    this.acceptReason.on("change", (_event, cx) => cx.notify());
+    this.track(this.acceptReason);
     this.historyScroll = ScrollHandle.new();
     this.historyLastIndex = 1;
     this.propsScroll = ScrollHandle.new();
@@ -492,6 +512,11 @@ export default class Fabric extends View {
     this.bodyEditing = false;
     this.wakeOpen = false;
     this.checksOpen = false;
+    this.evidence = null;
+    this.evidenceFor = null;
+    this.evidenceError = null;
+    this.confirmOpen = null;
+    this.criterionStep = "";
     this.clearMentions();
     this.bodyFor = null;
     this.bodyEditor = null;
@@ -951,6 +976,8 @@ export default class Fabric extends View {
       } else {
         this.clearChanges();
       }
+      await this.loadEvidence();
+      if (model.criteriaEditable(this.ticket.status)) await this.loadPipelineSteps();
       this.ticketFor = id;
       this.ticketRev = this.dataRev;
       return true;
@@ -1122,6 +1149,107 @@ export default class Fabric extends View {
         await this.refresh(cx);
       }
     });
+  }
+
+  // ---------- Abnahmekriterien ----------
+
+  /** Karte des offenen Tickets; ohne Kriterien fragt die Mod das CLI nicht. */
+  async loadEvidence() {
+    const id = this.openId;
+    const ticket = this.ticket;
+    if (!id || !model.hasCriteria(ticket)) {
+      this.evidence = null;
+      this.evidenceFor = null;
+      this.evidenceError = null;
+      return null;
+    }
+    if (this.evidenceLoading) return this.evidence;
+    this.evidenceLoading = true;
+    try {
+      const result = await this.execHeddle(model.evidenceArgs(id), { timeout: 30000 });
+      if (this.openId !== id) return null;
+      if (result.code !== 0) {
+        this.evidence = null;
+        this.evidenceError = (result.stderr || "").trim() || `heddle criterion list endete mit Code ${result.code}.`;
+        return null;
+      }
+      this.evidence = model.evidenceView(parseJson(result.stdout, null), ticket.status);
+      this.evidenceFor = id;
+      this.evidenceError = this.evidence ? null : "Unbekanntes Format der Abnahmekarte (heddle zu alt?).";
+      return this.evidence;
+    } catch (error) {
+      this.evidence = null;
+      this.evidenceError = `Abnahmekarte nicht ladbar: ${message(error)}`;
+      return null;
+    } finally {
+      this.evidenceLoading = false;
+    }
+  }
+
+  /** Schritte aus `.fabric/pipeline.json` des Ticket-Repos für die Auswahl.
+   *  Unter Windows und ohne lesbare Datei bleibt nur „Manuell“. */
+  async loadPipelineSteps() {
+    const repo = this.ticket?.repo ?? "";
+    if (!repo || this.pipelineStepsFor === repo) return this.pipelineStepList;
+    this.pipelineStepsFor = repo;
+    this.pipelineStepList = [];
+    if ((window()?.platform ?? "") === "windows") return this.pipelineStepList;
+    try {
+      const result = await exec("/bin/cat", [`${repo.replace(/\/+$/, "")}/.fabric/pipeline.json`], { timeout: 5000 });
+      if (Number(result?.code ?? 1) === 0) this.pipelineStepList = model.pipelineSteps(result.stdout);
+    } catch {
+      this.pipelineStepList = [];
+    }
+    if (this.criterionStep && !this.pipelineStepList.some((step) => step.name === this.criterionStep)) {
+      this.criterionStep = "";
+    }
+    return this.pipelineStepList;
+  }
+
+  async addCriterion(cx) {
+    const id = this.activeTicketId();
+    const text = this.criterionText.value().trim();
+    if (!id) return;
+    if (!text) {
+      this.setError("criterion", "Bitte den Text des Kriteriums eingeben.");
+      this.notifyNow();
+      return;
+    }
+    const result = await this.action("criterion", model.criterionAddArgs(id, text, { step: this.criterionStep }), {
+      success: (out) => (out?.stdout || "").trim() || "Kriterium angelegt.",
+    });
+    if (result.ok) {
+      this.criterionText.set_value("");
+      await this.loadEvidence();
+      this.notifyNow();
+    }
+  }
+
+  openConfirm(criterion, cx) {
+    this.confirmOpen = this.confirmOpen === criterion ? null : criterion;
+    this.confirmNote.set_value("");
+    this.setError("criterion", null);
+    cx?.notify?.();
+  }
+
+  async confirmCriterion(criterion, cx) {
+    const id = this.activeTicketId();
+    const note = this.confirmNote.value().trim();
+    if (!id || !criterion) return;
+    if (!note) {
+      this.setError("criterion", "Bitte kurz notieren, was geprüft wurde.");
+      this.notifyNow();
+      return;
+    }
+    const result = await this.action("criterion", model.criterionConfirmArgs(id, criterion, note), {
+      success: `${criterion} bestätigt.`,
+    });
+    if (result.ok) {
+      this.confirmOpen = null;
+      this.confirmNote.set_value("");
+      await this.loadEvidence();
+      this.notifyNow();
+    }
   }
 
   // ---------- heddle ----------
@@ -3801,9 +3929,16 @@ export default class Fabric extends View {
       this.notifyNow();
       return;
     }
+    const criteria = this.modal?.criteria ?? model.evidenceGate(this.evidence);
+    const reason = this.acceptReason.value().trim();
+    if (criteria.blocked && !reason) {
+      this.setError("accept-force", "Ohne Grund nimmt heddle nicht ab, solange Kriterien offen sind.");
+      this.notifyNow();
+      return;
+    }
     this.modal = null;
-    await this.action("accept", model.acceptArgs(id), {
-      success: `${id} abgenommen.`,
+    await this.action("accept", model.acceptArgs(id, { force: criteria.blocked, reason }), {
+      success: criteria.blocked ? `${id} abgenommen (erzwungen).` : `${id} abgenommen.`,
       timeout: 180000,
     });
   }
@@ -3811,8 +3946,15 @@ export default class Fabric extends View {
   async acceptPrOnly(cx) {
     const id = this.modal?.ticket?.id ?? this.activeTicketId();
     if (!id) return;
+    const criteria = this.modal?.criteria ?? model.evidenceGate(this.evidence);
+    const reason = this.acceptReason.value().trim();
+    if (criteria.blocked && !reason) {
+      this.setError("accept-force", "Ohne Grund nimmt heddle nicht ab, solange Kriterien offen sind.");
+      this.notifyNow();
+      return;
+    }
     this.modal = null;
-    await this.action("accept-pr", model.acceptArgs(id, { prOnly: true }), {
+    await this.action("accept-pr", model.acceptArgs(id, { prOnly: true, force: criteria.blocked, reason }), {
       success: (result) => {
         const url = model.prUrl(result?.stdout ?? "");
         return url ? `PR bereit: ${url}` : `${id}: PR geöffnet.`;
@@ -3934,7 +4076,11 @@ export default class Fabric extends View {
       return;
     }
     this.setError("accept", null);
-    this.modal = { kind: "accept", ticket };
+    this.setError("accept-force", null);
+    // Belege frisch lesen: ein Commit seit dem letzten Laden macht sie veraltet.
+    await this.loadEvidence();
+    this.acceptReason.set_value("");
+    this.modal = { kind: "accept", ticket, criteria: model.evidenceGate(this.evidence) };
     this.notifyNow();
   }
 

@@ -2359,9 +2359,13 @@ export function commentArgs(id, text, from = "mensch", { noWake = false } = {}) 
   return args;
 }
 
-/** `heddle accept`; mit `prOnly` entsteht nur der PR, der Merge bleibt aus. */
-export function acceptArgs(id, { prOnly = false } = {}) {
-  return ["accept", id, ...(prOnly ? ["--pr-only"] : [])];
+/** `heddle accept`; mit `prOnly` entsteht nur der PR, der Merge bleibt aus.
+ *  `force` nimmt trotz unbelegter Kriterien ab und braucht einen Grund. */
+export function acceptArgs(id, { prOnly = false, force = false, reason = "" } = {}) {
+  const args = ["accept", id, ...(prOnly ? ["--pr-only"] : [])];
+  const why = String(reason ?? "").trim();
+  if (force && why) args.push("--force", `--reason=${why}`);
+  return args;
 }
 
 /** Erste PR-Adresse aus der Ausgabe von `heddle accept`; leer, wenn keine. */
@@ -3925,4 +3929,136 @@ export function fabricForPath(teams, path) {
 export function panelFabricScope({ global = "", auto = "", override = null } = {}) {
   if (override === "all") return "";
   return String(global || auto || "");
+}
+
+// ---------- Abnahmekriterien (heddle criterion, heddle.evidence/1) ----------
+
+/** Zustandswörter der Kriterien, wie die Karte in `heddle show` sie nennt. */
+export const CRITERION_WORDS = { met: "erfüllt", open: "offen", missed: "verfehlt", stale: "veraltet" };
+
+/** Hat das Ticket festgelegte Abnahmekriterien? */
+export function hasCriteria(ticket) {
+  return Array.isArray(ticket?.criteria) && ticket.criteria.length > 0;
+}
+
+/** Kriterien dürfen ohne `--unlock` nur in Entwurf und Bereit entstehen. */
+export function criteriaEditable(status) {
+  return status === "draft" || status === "todo";
+}
+
+/** `heddle criterion list <id> --json`: die ausgewertete Karte. */
+export function evidenceArgs(id) {
+  return ["criterion", "list", id, "--json"];
+}
+
+/** `heddle criterion add`; ohne Schritt entsteht ein manuelles Kriterium. */
+export function criterionAddArgs(id, text, { step = "" } = {}) {
+  const args = ["criterion", "add", id, "--from=mensch"];
+  args.push(step ? `--step=${step}` : "--manual");
+  args.push("--", String(text ?? "").trim());
+  return args;
+}
+
+/** `heddle criterion confirm` für ein manuelles Kriterium. */
+export function criterionConfirmArgs(id, criterion, note) {
+  return ["criterion", "confirm", id, criterion, `--note=${String(note ?? "").trim()}`, "--from=mensch"];
+}
+
+/** Schrittnamen aus `.fabric/pipeline.json`; ungültiges JSON ergibt []. */
+export function pipelineSteps(text) {
+  let data;
+  try {
+    data = JSON.parse(String(text ?? ""));
+  } catch {
+    return [];
+  }
+  const steps = Array.isArray(data?.steps) ? data.steps : [];
+  const seen = new Set();
+  return steps
+    .map((step) => ({ name: String(step?.name ?? "").trim(), run: String(step?.run ?? "") }))
+    .filter((step) => step.name && !seen.has(step.name) && seen.add(step.name));
+}
+
+function criterionProof(item) {
+  const proof = item?.evidence ?? null;
+  if (item?.kind === "manual") {
+    if (!proof?.confirmed_by) return "noch nicht bestätigt";
+    const at = item.state === "stale" ? ` @ ${String(proof.head ?? "").slice(0, 7)}` : "";
+    return `bestätigt von ${proof.confirmed_by}${at}`;
+  }
+  if (!proof?.run) return item?.reason || "noch kein Prüflauf";
+  const parts = [`Lauf #${proof.run}`];
+  if (proof.exit !== null && proof.exit !== undefined) parts.push(`exit ${proof.exit}`);
+  if (item.state === "stale") parts.push(`@ ${String(proof.head ?? "").slice(0, 7)}`);
+  if (item.state === "missed" || item.state === "open") parts.push(shortCriterionReason(item.reason));
+  return parts.filter(Boolean).join(" · ");
+}
+
+/** Kurzform langer Gründe für die schmale Spalte; der Tooltip zeigt den vollen Text. */
+export function shortCriterionReason(reason) {
+  const text = String(reason ?? "");
+  if (text === "Prüfkommando weicht vom festgelegten ab") return "Kommando geändert";
+  if (/^Schritt .+ fehlt im Lauf$/.test(text)) return "fehlt im Lauf";
+  if (text === "Schritt übersprungen") return "übersprungen";
+  return text;
+}
+
+/** Blockadegrund als Kurzform wie in der CLI: „AC-2 offen“. */
+export function evidenceBlockText(block) {
+  if (block?.reason === "criterion") {
+    return `${block.criterion} ${CRITERION_WORDS[block.state] ?? block.state}`;
+  }
+  return String(block?.text ?? block?.reason ?? "");
+}
+
+/**
+ * Ansicht der Karte aus `heddle criterion list --json`. `tone` wählt die
+ * Farbe (done, working, blocked); `canConfirm` zeigt „Bestätigen“ nur für
+ * manuelle Kriterien, die noch nicht auf diesem HEAD belegt sind.
+ */
+export function evidenceView(data, status = "") {
+  if (!data || data.schema !== "heddle.evidence/1") return null;
+  const closed = Boolean(data.closed) || status === "done" || status === "dropped";
+  const blocks = Array.isArray(data.blocked_by) ? data.blocked_by : [];
+  const noWorktree = blocks.some((block) => block?.reason === "no_worktree");
+  const rows = (Array.isArray(data.criteria) ? data.criteria : []).map((item) => {
+    const state = String(item?.state ?? "open");
+    const manual = item?.kind === "manual";
+    return {
+      id: String(item?.id ?? ""),
+      text: String(item?.text ?? ""),
+      manual,
+      step: item?.step ?? null,
+      state,
+      word: CRITERION_WORDS[state] ?? state,
+      tone: state === "met" ? "done" : state === "stale" ? "working" : "blocked",
+      proof: closed ? (manual ? "manuell" : `Schritt ${item?.step ?? "—"}`) : criterionProof(item),
+      reason: String(item?.reason ?? ""),
+      rev: Number(item?.rev ?? 1),
+      canConfirm: !closed && manual && state !== "met" && !noWorktree,
+    };
+  });
+  const met = rows.filter((row) => row.state === "met").length;
+  const acceptable = closed || Boolean(data.acceptable);
+  const blocked = closed ? [] : blocks.map(evidenceBlockText).filter(Boolean);
+  return {
+    rows,
+    met,
+    total: rows.length,
+    acceptable,
+    closed,
+    noWorktree,
+    dirty: Boolean(data.tree_dirty),
+    head: String(data.head ?? "").slice(0, 7),
+    blocked,
+    summary: closed
+      ? "Ticket abgeschlossen; Belege werden nicht mehr ausgewertet."
+      : acceptable ? "Alle Kriterien belegt." : `Abnahme blockiert: ${blocked.join(", ")}.`,
+  };
+}
+
+/** Abnahme-Sperre aus den Kriterien; ohne Kriterien oder Karte ist sie offen. */
+export function evidenceGate(view) {
+  if (!view || view.closed || view.acceptable) return { blocked: false, reasons: [] };
+  return { blocked: true, reasons: view.blocked };
 }

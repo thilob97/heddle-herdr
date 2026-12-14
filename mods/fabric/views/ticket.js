@@ -774,6 +774,115 @@ function verdictField(app, cx, t, ticket) {
     .when(!verdict?.state, (el) => el.child(div().text_size(T.xs).text_color(t.dim).child("Noch kein Urteil"))));
 }
 
+function criterionTone(t, tone) {
+  if (tone === "done") return t.done;
+  if (tone === "working") return t.working;
+  return t.blocked;
+}
+
+function criterionRow(app, cx, t, row) {
+  const confirming = app.confirmOpen === row.id;
+  return v_flex()
+    .id(`fabric-criterion-${row.id}`)
+    .w_full()
+    .gap(S.xs)
+    .child(h_flex().w_full().gap(S.s).items_center()
+      .child(ui.dot(t, criterionTone(t, row.tone)))
+      .child(div().w(34).flex_none().text_size(T.xs).text_color(t.dim).child(row.id))
+      .child(div().flex_1().min_w(0).truncate().text_size(T.s).text_color(t.foreground)
+        .child(row.text).tooltip(row.manual ? `${row.text} (manuell)` : `${row.text} · Schritt ${row.step ?? "—"}`))
+      .child(ui.chip(t, row.word, criterionTone(t, row.tone))))
+    .child(h_flex().w_full().gap(S.s).items_center().pl(S.l)
+      .child(div().flex_1().min_w(0).truncate().text_size(T.xs).text_color(t.dim)
+        .child(row.manual ? `manuell · ${row.proof}` : row.proof).tooltip(row.reason))
+      .when(row.canConfirm, (el) => el.child(ui.button(t, {
+        id: `fabric-criterion-confirm-${row.id}`,
+        label: confirming ? "Abbrechen" : "Bestätigen",
+        icon: confirming ? "close" : "check",
+        small: true,
+        disabled: Boolean(app.busy),
+        tooltip: "Manuelles Kriterium auf dem aktuellen HEAD bestätigen (heddle criterion confirm)",
+        onClick: (cx) => app.openConfirm(row.id, cx),
+      }))))
+    .when(confirming, (el) => el.child(h_flex().w_full().gap(S.s).items_center().pl(S.l)
+      .child(div().flex_1().min_w(0).child(ui.input(t, app.confirmNote)))
+      .child(ui.button(t, {
+        id: `fabric-criterion-save-${row.id}`,
+        label: "Speichern",
+        icon: "save",
+        small: true,
+        primary: true,
+        busy: app.busy === "criterion",
+        disabled: Boolean(app.busy) || !app.confirmNote.value().trim(),
+        reason: app.confirmNote.value().trim() ? "" : "Notiz fehlt",
+        onClick: (cx) => app.confirmCriterion(row.id, cx),
+      }))));
+}
+
+function criterionAdd(app, cx, t, ticket) {
+  const steps = app.pipelineStepList ?? [];
+  const options = [
+    ...steps.map((step) => ({ value: step.name, label: step.name, detail: step.run })),
+    { value: "", label: "Manuell", detail: "bestätigt der Mensch" },
+  ];
+  const picked = app.criterionStep ? app.criterionStep : "Manuell";
+  return v_flex().w_full().gap(S.xs)
+    .child(ui.input(t, app.criterionText))
+    .child(h_flex().w_full().gap(S.s).items_center()
+      .child(div().flex_1().min_w(0).child(ui.dropdown(t, {
+        id: "fabric-criterion-step",
+        value: picked,
+        options,
+        open: app.menu === "criterion-step",
+        width: 220,
+        scrollHandle: app.dropdownScroll,
+        tooltip: "Beleg: Schritt aus .fabric/pipeline.json der Basis oder manuell",
+        onToggle: () => { app.menu = app.menu === "criterion-step" ? null : "criterion-step"; cx.notify(); },
+        onPick: (value) => { app.menu = null; app.criterionStep = value ?? ""; cx.notify(); },
+      })))
+      .child(ui.button(t, {
+        id: "fabric-criterion-add",
+        label: "Hinzufügen",
+        icon: "plus",
+        small: true,
+        busy: app.busy === "criterion",
+        disabled: Boolean(app.busy) || !app.criterionText.value().trim(),
+        reason: app.criterionText.value().trim() ? "" : "Text fehlt",
+        tooltip: "heddle criterion add",
+        onClick: (cx) => app.addCriterion(cx),
+      })))
+    .when(steps.length === 0, (el) => el.child(ui.hint(t,
+      "Keine Schritte gefunden (.fabric/pipeline.json im Repo); nur manuelle Kriterien möglich.")));
+}
+
+function criteriaField(app, cx, t, ticket) {
+  const view = app.evidence;
+  const editable = model.criteriaEditable(ticket.status);
+  const has = model.hasCriteria(ticket);
+  if (!has && !editable) return null;
+  const right = view && view.total > 0 && !view.closed
+    ? [ui.chip(t, `${view.met}/${view.total} belegt`, view.acceptable ? t.done : t.working)]
+    : null;
+  return ui.field(t, "Abnahmekriterien", v_flex().w_full().gap(S.s)
+    .when(!has, (el) => el.child(div().text_size(T.xs).text_color(t.dim)
+      .child("Noch keine Kriterien. Ein Kriterium verweist auf einen Pipeline-Schritt oder wird manuell bestätigt.")))
+    .when(has && !view && !app.evidenceError, (el) => el.child(div().text_size(T.xs).text_color(t.dim).child("Belege werden geladen …")))
+    .when(Boolean(view), (el) => el
+      .children(view.rows.map((row) => criterionRow(app, cx, t, row)))
+      .when(!view.closed, (el) => el.child(h_flex().w_full().gap(S.s).items_center()
+        .child(div().flex_1().min_w(0).text_size(T.xs).whitespace_normal()
+          .text_color(view.acceptable ? t.done : t.working).child(view.summary))
+        .when(Boolean(view.head), (el) => el.child(div().flex_none().text_size(T.xs).text_color(t.dim)
+          .child(`HEAD ${view.head}${view.dirty ? " · geändert" : ""}`))))))
+    .when(editable, (el) => el.child(criterionAdd(app, cx, t, ticket)))
+    .when(!editable && has && !view?.closed, (el) => el.child(ui.hint(t,
+      "Ab „In Arbeit“ eingefroren; ändern nur per CLI mit --unlock --reason.")))
+    .when(Boolean(app.evidenceError), (el) => el.child(ui.notice(t, app.evidenceError, "warn")))
+    .when(Boolean(app.errorFor("criterion")), (el) =>
+      el.child(ui.notice(t, app.errorFor("criterion").text, app.errorFor("criterion").level))),
+  { right });
+}
+
 function sessionCost(ticket, session, raw) {
   const rows = Array.isArray(ticket?.cost?.sessions) ? ticket.cost.sessions : [];
   const byName = session.name ? rows.find((row) => row.name && row.name === session.name) : null;
@@ -1003,6 +1112,8 @@ function properties(app, cx, t, ticket, { compact = false } = {}) {
   fields.push(div().w_full().h(1).bg(t.border));
   fields.push(checksField(app, cx, t, ticket));
   fields.push(verdictField(app, cx, t, ticket));
+  const criteria = criteriaField(app, cx, t, ticket);
+  if (criteria) fields.push(criteria);
   fields.push(sessionsField(app, cx, t, ticket));
   fields.push(costField(t, ticket));
   fields.push(waitsField(t, ticket));
